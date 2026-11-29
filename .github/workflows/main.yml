@@ -60,7 +60,6 @@ jobs:
             curl -s -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
               -d "chat_id=${TELEGRAM_CHAT_ID}" \
               -d "parse_mode=HTML" \
-              -d "disable_web_page_preview=true" \
               --data-urlencode "text=${msg}" > /dev/null
             sleep 1
           }
@@ -111,7 +110,7 @@ jobs:
             local ESCAPED_AUTHOR=$(escape_html "$AUTHOR")
 
             local TEXT
-            printf -v TEXT '📦 <b>仓库:</b> <code>%s</code>\n👤 <b>提交者:</b> <code>%s</code>\n🕒 <b>合并时间(北京):</b> <code>%s</code>\n🔗 <b>详情:</b> <a href="%s">查看 Commit (%s)</a>\n\n📝 <b>变动内容:</b>\n<code>%s</code>' \
+            printf -v TEXT '📦 <b>仓库:</b> <code>%s</code>\n👤 <b>提交者:</b> <code>%s</code>\n⏰ <b>合并时间(北京):</b> <code>%s</code>\n🔗 <b>详情:</b> <a href="%s">查看 Commit (%s)</a>\n\n📝 <b>变动内容:</b>\n<code>%s</code>' \
               "$TARGET_REPO" "$ESCAPED_AUTHOR" "$BEIJING_MERGE_TIME" "$URL" "$SHORT_SHA" "$ESCAPED_MESSAGE"
 
             send_telegram "$TEXT"
@@ -223,7 +222,7 @@ jobs:
             fi
 
             local TEXT
-            printf -v TEXT '🚀🚨【正式版本发布 / 发版双轨警报】\n\n📦 <b>仓库:</b> <code>%s</code>\n🏷️ <b>版本号:</b> <code>%s</code> (%s)\n📌 <b>版本标题:</b> <code>%s</code>\n🕒 <b>发布时间(北京):</b> <code>%s</code>\n🔗 <b>发版详情:</b> <a href="%s">前往 GitHub Release</a>\n\n📋 <b>更新日志摘要:</b>\n<code>%s</code>' \
+            printf -v TEXT '🚀🚨【正式版本发布 / 发版双轨警报】\n\n📦 <b>仓库:</b> <code>%s</code>\n🏷️ <b>版本号:</b> <code>%s</code> (%s)\n📌 <b>版本标题:</b> <code>%s</code>\n⏰ <b>发布时间(北京):</b> <code>%s</code>\n🔗 <b>发版详情:</b> <a href="%s">前往 GitHub Release</a>\n\n📋 <b>更新日志摘要:</b>\n<code>%s</code>' \
               "$TARGET_REPO" "$ESCAPED_TAG" "$REL_TYPE" "$ESCAPED_NAME" "$BEIJING_PUB_TIME" "$REL_URL" "$ESCAPED_BODY"
 
             send_telegram "$TEXT"
