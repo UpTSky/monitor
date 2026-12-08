@@ -53,13 +53,13 @@ SYSTEM_PROMPT = (
 )
 
 
-def gh_get(path):
+def gh_get(repo, endpoint, limit):
     host = ".".join(["api", "github", "com"])
-    url = "https://" + host + path
+    url = "https://" + host + "/repos/" + repo + "/" + endpoint + "?per_page=" + str(limit)
     req = urllib.request.Request(
         url,
         headers={
-            "Authorization": f"Bearer {GH_TOKEN}",
+            "Authorization": "Bearer " + GH_TOKEN,
             "Accept": "application/vnd.github+json",
             "User-Agent": "crypto-monitor"
         }
@@ -82,7 +82,7 @@ def to_bj(utc_str):
 
 def send_tg(chat_id, text):
     host = ".".join(["api", "telegram", "org"])
-    url = "https://" + host + f"/bot{TG_TOKEN}/sendMessage"
+    url = "https://" + host + "/bot" + TG_TOKEN + "/sendMessage"
     for i in range(0, len(text), 3800):
         chunk = text[i:i + 3800]
         payload = {
@@ -105,7 +105,7 @@ def send_tg(chat_id, text):
 
 def call_gemini(batch_text):
     host = ".".join(["generativelanguage", "googleapis", "com"])
-    url = "https://" + host + f"/v1beta/models/gemini-2.5-flash:generateContent?key={GEMINI_KEY}"
+    url = "https://" + host + "/v1beta/models/gemini-2.5-flash:generateContent?key=" + GEMINI_KEY
     payload = {
         "systemInstruction": {"parts": [{"text": SYSTEM_PROMPT}]},
         "contents": [{"parts": [{"text": batch_text}]}],
@@ -140,5 +140,4 @@ def main():
     all_repos = [(r, "A") for r in CLASS_A] + [(r, "B") for r in CLASS_B]
 
     for repo, rclass in all_repos:
-        safe_name = repo.replace("/", "_")
-        commits = gh_get(f"/repos/{repo}/commit
+        saf
