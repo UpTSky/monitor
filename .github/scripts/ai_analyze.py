@@ -171,12 +171,13 @@ def main():
                     bj_time = to_bj_time(c["commit"]["committer"]["date"])
                     safe_msg = msg[:2200] + ("...(内容过长已截断)" if len(msg) > 3000 else "")
                     raw_text = (
-                        f"📦 <b>仓库:</b> <code>{repo}</code>\n"
-                        f"👤 <b>提交者:</b> <code>{html.escape(author)}</code>\n"
-                        f"⏰ <b>合并时间(北京):</b> <code>{bj_time}</code>\n"
+                        f"📦 <b>仓库:</b> {repo}\n"
+                        f"👤 <b>提交者:</b> {html.escape(author)}\n"
+                        f"⏰ <b>合并时间(北京):</b> {bj_time}\n"
                         f"🔗 <b>详情:</b> <a href=\"{c['html_url']}\">查看 Commit ({c['sha'][:7]})</a>\n\n"
-                        f"📝 <b>变动内容:</b>\n<code>{html.escape(safe_msg)}</code>"
+                        f"📝 <b>变动内容:</b>\n{html.escape(safe_msg)}"
                     )
+
                     ai = ask_gemini(repo, rclass, "Commit", title, msg)
                     ai_text = f"{raw_text}\n\n🤖 <b>AI 研判:</b>\n{html.escape(ai)}"
                     send_tg_split(raw_text, ai_text)
@@ -199,12 +200,12 @@ def main():
                         rel_type = "预发布版 (Pre-release)" if rel.get("prerelease") else "正式版 (Mainnet/Stable)"
                         raw_text = (
                             f"🚀🚨【正式版本发布 / 发版双轨警报】\n\n"
-                            f"📦 <b>仓库:</b> <code>{repo}</code>\n"
-                            f"🏷️ <b>版本号:</b> <code>{html.escape(tag_name)}</code> ({rel_type})\n"
-                            f"📌 <b>版本标题:</b> <code>{html.escape(rel_name)}</code>\n"
-                            f"⏰ <b>发布时间(北京):</b> <code>{bj_pub}</code>\n"
+                            f"📦 <b>仓库:</b> {repo}\n"
+                            f"🏷️ <b>版本号:</b> {html.escape(tag_name)} ({rel_type})\n"
+                            f"📌 <b>版本标题:</b> {html.escape(rel_name)}\n"
+                            f"⏰ <b>发布时间(北京):</b> {bj_pub}\n"
                             f"🔗 <b>发版详情:</b> <a href=\"{rel['html_url']}\">前往 GitHub Release</a>\n\n"
-                            f"📋 <b>更新日志摘要:</b>\n<code>{html.escape(safe_body)}</code>"
+                            f"📋 <b>更新日志摘要:</b>\n{html.escape(safe_body)}"
                         )
                         ai = ask_gemini(repo, "B", f"Release {tag_name}", rel_name or tag_name, raw_body)
                         ai_text = f"{raw_text}\n\n🤖 <b>AI 研判:</b>\n{html.escape(ai)}"
