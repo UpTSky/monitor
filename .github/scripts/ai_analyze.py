@@ -89,33 +89,24 @@ def ask_gemini(repo, rclass, kind, title, body):
     body_obj = {"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"maxOutputTokens": 800, "thinkingConfig": {"thinkingBudget": 0}}}
     base = "https://generativelanguage." + "google" + "apis" + "." + "com/v1beta"
     models = ["gemini-2.5-flash", "gemini-flash-latest"]
-    try:
-        m_list = http_json(f"{base}/models?key={GEMINI_API_KEY}").get("models", [])
-        avail = [
-            x["name"].replace("models/", "") for x in m_list
-            if "generateContent" in x.get("supportedGenerationMethods", [])
-            and "flash" in x["name"].lower()
-            and not any(k in x["name"].lower() for k in ["tts", "audio", "image", "lite"])
-        ]
-        if avail:
-            models = avail
-    except Exception:
-        pass
     err = ""
     for m in models:
         u = f"{base}/models/{m}:generateContent?key={GEMINI_API_KEY}"
-        try:
-            res = http_json(u, {"Content-Type": "application/json"}, body_obj)
-            return res["candidates"][0]["content"]["parts"][0]["text"].strip()
-        except Exception as e:
-            err = f"{m}:{e}"
-            if "404" in str(e) or "400" in str(e):
-                continue
-            elif "429" in str(e):
-                time.sleep(15)
-            elif "503" in str(e) or "timed out" in str(e):
-                time.sleep(5)
-    return f"AI 分析异常: {err}"
+        for attempt in range(2):
+            try:
+                res = http_json(u, {"Content-Type": "application/json"}, body_obj)
+                return res["candidates"][0]["content"]["parts"][0]["text"].strip()
+            except Exception as e:
+                err = f"{m}:{e}"
+                if "429" in str(e):
+                    time.sleep(30)
+                    continue
+                elif "404" in str(e) or "400" in str(e):
+                    break
+                else:
+                    time.sleep(5)
+                    break
+    return f"AI 研判暂不可用（触发接口限流，请稍后关注）"
 def send_tg(text, target=None):
     ids = [target] if target else [x for x in [TG_CHAT_ID, TG_CHAT_ID_2] if x]
     if not TG_BOT_TOKEN or not ids:
