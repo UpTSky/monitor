@@ -87,7 +87,7 @@ def ask_gemini(repo, rclass, kind, title, body):
         f"1.核心改动 2.链上/代币影响 3.关注建议"
     )
     body_obj = {"contents": [{"parts": [{"text": prompt}]}]}
-        base = "https://generativelanguage." + "google" + "apis" + "." + "com/v1beta"
+    base = "https://generativelanguage." + "google" + "apis" + "." + "com/v1beta"
     models = ["gemini-2.5-flash", "gemini-flash-latest", "gemini-2.5-flash-lite"]
     try:
         m_list = http_json(f"{base}/models?key={GEMINI_API_KEY}").get("models", [])
