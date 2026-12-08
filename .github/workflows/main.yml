@@ -1,32 +1,31 @@
-name: Token GitHub Monitor
+name: Token GitHub Monitor (Four-Layer Funnel + Dual-Track)
 
 on:
   schedule:
     - cron: '13,43 * * * *'
   workflow_dispatch:
 
-permissions:
-  contents: read
-
 jobs:
   monitor:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository
+      - name: Checkout Code
         uses: actions/checkout@v4
 
-      - name: Cache commit history
+      - name: Restore/Save Commit Cache
+        id: cache-sha
         uses: actions/cache@v4
         with:
-          path: cache.json
-          key: commit-cache-${{ github.run_id }}
+          path: .commit_cache
+          key: commit-cache-all-repos-${{ github.run_id }}
           restore-keys: |
-            commit-cache-
+            commit-cache-all-repos-
 
-      - name: Run AI analysis script
+      - name: Run AI Analysis Script
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           TG_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TG_CHAT_ID: ${{ secrets.TELEGRAM_ANALYSIS_CHAT_ID }}
+          TG_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TG_CHAT_ID_2: ${{ secrets.TELEGRAM_ANALYSIS_CHAT_ID }}
         run: python3 .github/scripts/ai_analyze.py
