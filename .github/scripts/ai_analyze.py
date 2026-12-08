@@ -88,10 +88,15 @@ def ask_gemini(repo, rclass, kind, title, body):
     )
     body_obj = {"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"maxOutputTokens": 800, "thinkingConfig": {"thinkingBudget": 0}}}
     base = "https://generativelanguage." + "google" + "apis" + "." + "com/v1beta"
-    models = ["gemini-2.5-flash", "gemini-flash-latest", "gemini-2.5-flash-lite"]
+    models = ["gemini-2.5-flash", "gemini-flash-latest"]
     try:
         m_list = http_json(f"{base}/models?key={GEMINI_API_KEY}").get("models", [])
-        avail = [x["name"].replace("models/", "") for x in m_list if "generateContent" in x.get("supportedGenerationMethods", []) and "flash" in x["name"].lower()]
+        avail = [
+            x["name"].replace("models/", "") for x in m_list
+            if "generateContent" in x.get("supportedGenerationMethods", [])
+            and "flash" in x["name"].lower()
+            and not any(k in x["name"].lower() for k in ["tts", "audio", "image", "lite"])
+        ]
         if avail:
             models = avail
     except Exception:
@@ -104,7 +109,7 @@ def ask_gemini(repo, rclass, kind, title, body):
             return res["candidates"][0]["content"]["parts"][0]["text"].strip()
         except Exception as e:
             err = f"{m}:{e}"
-            if "404" in str(e):
+            if "404" in str(e) or "400" in str(e):
                 continue
             elif "429" in str(e):
                 time.sleep(15)
