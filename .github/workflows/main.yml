@@ -1,4 +1,4 @@
-name: Token GitHub Monitor (AI Full-Scan Dual-Track)
+name: Token GitHub Monitor
 
 on:
   schedule:
@@ -9,100 +9,19 @@ jobs:
   monitor:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout Code
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Restore/Save Commit Cache
-        id: cache-sha
-        uses: actions/cache@v4
+      - uses: actions/cache@v4
         with:
           path: .commit_cache
-          key: commit-cache-all-repos-${{ github.run_id }}
+          key: commit-cache-${{ github.run_id }}
           restore-keys: |
-            commit-cache-all-repos-
+            commit-cache-
 
-      - name: Fetch, Backup and AI Analyze All Repos
-        env:
+      - env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           TELEGRAM_ANALYSIS_CHAT_ID: ${{ secrets.TELEGRAM_ANALYSIS_CHAT_ID }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          CLASS_A_REPOS=(
-            "starknet-io/SNIPs" "sui-foundation/sips" "ArbitrumFoundation/governance" "ZKsync-Association/zk-governance"
-            "aave-dao/aave-proposals-v3" "ethereum/consensus-specs" "ethereum-optimism/specs" "monad-crypto/protocols"
-          )
-
-          CLASS_B_REPOS=(
-            "ethereum/go-ethereum" "anza-xyz/agave" "bitcoin/bitcoin" "crypto-org-chain/cronos"
-            "maticnetwork/bor" "offchainlabs/nitro" "ethereum-optimism/op-geth" "bnb-chain/bsc"
-            "ava-labs/avalanchego" "aptos-labs/aptos-core" "monero-project/monero" "IntersectMBO/cardano-node"
-            "paritytech/polkadot-sdk" "cosmos/gaia" "ton-blockchain/ton" "mystenlabs/sui"
-            "ledgerwatch/erigon" "paradigmxyz/reth" "flashbots/mev-boost" "availproject/avail"
-            "celestiaorg/celestia-core" "0xsoniclabs/sonic" "movementlabsxyz/movement" "category-labs/monad"
-            "category-labs/monad-bft" "MinaProtocol/mina" "AleoHQ/snarkOS" "Electric-Coin-Company/zcash"
-            "ZcashFoundation/zebra" "XRPLF/rippled" "base/base" "LayerZero-Labs/LayerZero-v2"
-            "RaoFoundation/subtensor" "berachain/beacon-kit" "filecoin-project/lotus" "stacks-network/stacks-core"
-            "near/nearcore" "sei-protocol/sei-chain" "matter-labs/zksync-era" "scroll-tech/scroll"
-            "taikoxyz/taiko-mono" "Layr-Labs/eigenlayer-contracts" "Layr-Labs/eigenlayer-middleware" "babylonlabs-io/babylon"
-            "hyperlane-xyz/hyperlane-monorepo" "jito-foundation/jito-solana" "sigp/lighthouse" "matter-labs/era-contracts"
-            "celestiaorg/celestia-app"
-          )
-
-          CACHE_DIR=".commit_cache"
-          QUEUE_FILE="/tmp/ai_queue.jsonl"
-          mkdir -p "$CACHE_DIR"
-          : > "$QUEUE_FILE"
-
-          escape_html() {
-            printf '%s' "$1" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g'
-          }
-
-          send_telegram() {
-            local msg="$1"
-            local plain="$2"
-            local tg_host="api.telegram.org"
-            curl -s -X POST "https://${tg_host}/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
-              -d "chat_id=${TELEGRAM_CHAT_ID}" \
-              -d "parse_mode=HTML" \
-              --data-urlencode "text=${msg}" > /dev/null
-            sleep 3.2
-            jq -nc --arg h "$msg" --arg p "$plain" '{html: $h, plain: $p}' >> "$QUEUE_FILE"
-          }
-
-          process_single_commit() {
-            local TARGET_REPO="$1"
-            local REPO_CLASS="$2"
-            local COMMIT_DATA="$3"
-
-            local SHA=$(printf '%s' "$COMMIT_DATA" | jq -r '.sha')
-            local SHORT_SHA=${SHA:0:7}
-            local AUTHOR=$(printf '%s' "$COMMIT_DATA" | jq -r '.author')
-            local URL=$(printf '%s' "$COMMIT_DATA" | jq -r '.url')
-            local UTC_MERGE_TIME=$(printf '%s' "$COMMIT_DATA" | jq -r '.merge_date')
-            local BEIJING_MERGE_TIME=$(TZ="Asia/Shanghai" date -d "$UTC_MERGE_TIME" +"%Y-%m-%d %H:%M:%S" 2>/dev/null || printf '%s' "$UTC_MERGE_TIME")
-
-            local SAFE_MESSAGE=$(printf '%s' "$COMMIT_DATA" | jq -r '.message[0:3600]')
-            local MSG_LEN=$(printf '%s' "$COMMIT_DATA" | jq -r '.message | length')
-            if [ "$MSG_LEN" -gt 3600 ]; then
-              SAFE_MESSAGE="${SAFE_MESSAGE}...(内容过长已截断)"
-            fi
-            local ESCAPED_MESSAGE=$(escape_html "$SAFE_MESSAGE")
-            local ESCAPED_AUTHOR=$(escape_html "$AUTHOR")
-            local LINK_HTML="<a href='${URL}'>查看 Commit (${SHORT_SHA})</a>"
-
-            local TEXT
-            printf -v TEXT '📦 <b>仓库:</b> <code>%s</code>\n👤 <b>提交者:</b> <code>%s</code>\n⏰ <b>合并时间(北京):</b> <code>%s</code>\n🔗 <b>详情:</b> %s\n\n📝 <b>变动内容:</b>\n<code>%s</code>' \
-              "$TARGET_REPO" "$ESCAPED_AUTHOR" "$BEIJING_MERGE_TIME" "$LINK_HTML" "$ESCAPED_MESSAGE"
-
-            local PLAIN_FOR_AI="[$REPO_CLASS类 | $TARGET_REPO] 提交者:$AUTHOR 时间:$BEIJING_MERGE_TIME\n$SAFE_MESSAGE"
-            send_telegram "$TEXT" "$PLAIN_FOR_AI"
-          }
-
-          check_repo_commits() {
-            local TARGET_REPO="$1"
-            local REPO_CLASS="$2"
-
-            echo "[$REPO_CLASS 类] 正在检查提交: $TARGET_REPO"
-  
+        run: python3 .github/scripts/ai_analyze.py
