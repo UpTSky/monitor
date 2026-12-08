@@ -8,30 +8,9 @@ on:
 jobs:
   monitor:
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
-
-      - name: Auto Upgrade Script
-        run: |
-          python3 -c '
-          p = ".github/scripts/ai_analyze.py"
-          s = open(p, encoding="utf-8").read()
-          s = s.replace("time.sleep(5.0)", "time.sleep(15.0)")
-          s = s.replace("[\"gemini-2.5-flash\", \"gemini-2.0-flash\", \"gemini-flash-latest\"]", "[\"gemini-2.0-flash\", \"gemini-2.5-flash-lite\"]")
-          s = s.replace("📝 标题：{title}\\n🔗", "📝 变动内容：\\n{msg[:2500]}\\n🔗")
-          s = s.replace("📝 标题：{title}\\n🤖 AI 研判：", "📝 变动内容：\\n{msg[:1800]}\\n🤖 AI 研判：")
-          open(p, "w", encoding="utf-8").write(s)
-          print("Patched OK!")
-          '
-          git config user.name "github-actions"
-          git config user.email "actions@github.com"
-          git add .github/scripts/ai_analyze.py
-          git commit -m "chore: fix 429 rate limit and include full commit body" || true
-          git push || true
-
 
       - name: Restore/Save Commit Cache
         id: cache-sha
