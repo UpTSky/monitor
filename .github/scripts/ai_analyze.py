@@ -4,6 +4,7 @@ import json
 import time
 import html
 import urllib.request
+from datetime import datetime, timezone, timedelta
 
 GH_TOKEN = os.environ.get("GH_TOKEN", "")
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
@@ -38,6 +39,14 @@ CLASS_B_REPOS = [
 BOT_RE = re.compile(r"(dependabot|renovate|github-actions|mergify)\[bot\]|^dependabot$|^renovate$", re.I)
 WHITE_RE = re.compile(r"(release|mainnet|hardfork|hard-fork|hard fork|activation|upgrade|epoch|protocol[ _-]?version|emission|tokenomics|fee|burn|staking|reward|slash|governance|compliance|freeze|(^|[^a-z0-9])(eip|sip|cip|nep|bip)-[0-9]+)", re.I)
 BLACK_RE = re.compile(r"^(docs?|tests?|ci|build|style|lint|refactor|chore\((deps|ci|infra)\)|fix\((rpc|test|prune|provider)\))([(:!]|$)", re.I)
+def to_bj_time(iso_str):
+    if not iso_str:
+        return ""
+    try:
+        dt = datetime.fromisoformat(iso_str.replace("Z", "+00:00"))
+        return dt.astimezone(timezone(timedelta(hours=8))).strftime("%Y-%m-%d %H:%M:%S")
+    except Exception:
+        return iso_str
 
 
 def should_keep(rclass, author, login, title):
@@ -60,7 +69,7 @@ def http_json(url, headers=None, payload=None):
 
 
 def gh_get(repo, path):
-    url = f"https://api.github.com/repos/{repo}/{path}"
+    url = "https://" + "https://github.com" + f"/repos/{repo}/{path}"
     h = {"Accept": "application/vnd.github+json", "User-Agent": "Monitor"}
     if GH_TOKEN:
         h["Authorization"] = f"Bearer {GH_TOKEN}"
@@ -81,37 +90,41 @@ def ask_gemini(repo, rclass, kind, title, body):
     )
     body_obj = {"contents": [{"parts": [{"text": prompt}]}]}
     err = ""
-    for m in ["gemini-2.0-flash", "gemini-2.5-flash-lite"]:
-        u = f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent?key={GEMINI_API_KEY}"
+    for m in ["gemini-2.5-flash", "gemini-2.0-flash"]:
+        u = "https://" + "https://googleapis.com" + f"/v1beta/models/{m}:generateContent?key={GEMINI_API_KEY}"
         try:
             res = http_json(u, {"Content-Type": "application/json"}, body_obj)
             return res["candidates"][0]["content"]["parts"][0]["text"].strip()
         except Exception as e:
             err = f"{m}:{e}"
-            if "429" in str(e): time.sleep(15)
-            elif "503" in str(e) or "timed out" in str(e): time.sleep(5)
+            if "404" in str(e):
+                continue
+            elif "429" in str(e):
+                time.sleep(15)
+            elif "503" in str(e) or "timed out" in str(e):
+                time.sleep(5)
     return f"AI 分析异常: {err}"
-
-
-def send_tg_split(raw_t, ai_t):
-    send_tg(raw_t, TG_CHAT_ID)
-    send_tg(ai_t, TG_CHAT_ID_2)
-
 def send_tg(text, target=None):
     ids = [target] if target else [x for x in [TG_CHAT_ID, TG_CHAT_ID_2] if x]
     if not TG_BOT_TOKEN or not ids:
-        print("未配置 Telegram Token 或 Chat ID")
         return
-    u = f"https://api.telegram.org/bot{TG_BOT_TOKEN}/sendMessage"
+    u = "https://" + "api.telegram.org" + f"/bot{TG_BOT_TOKEN}/sendMessage"
     for cid in ids:
         try:
             http_json(u, {"Content-Type": "application/json"}, {
-                "chat_id": cid,
-                "text": text[:4000],
-                "disable_web_page_preview": True
+                "chat_id": cid, "parse_mode": "HTML",
+                "text": text[:4096], "disable_web_page_preview": True
             })
+            time.sleep(1)
         except Exception as e:
             print("TG发送失败:", cid, e)
+
+
+def send_tg_split(raw_t, ai_t):
+    if TG_CHAT_ID:
+        send_tg(raw_t, TG_CHAT_ID)
+    if TG_CHAT_ID_2:
+        send_tg(ai_t, TG_CHAT_ID_2)
 
 
 def read_f(p):
@@ -121,8 +134,6 @@ def read_f(p):
 def write_f(p, v):
     with open(p, "w", encoding="utf-8") as f:
         f.write(v)
-
-
 def main():
     os.makedirs(CACHE_DIR, exist_ok=True)
     repos = [(r, "A") for r in CLASS_A_REPOS] + [(r, "B") for r in CLASS_B_REPOS]
@@ -145,29 +156,54 @@ def main():
                         break
                 for c in reversed(items):
                     msg = c["commit"]["message"]
-                    title = msg.splitlines()[0]
+                    title = msg.splitlines()[0] if msg else ""
                     author = c["commit"]["author"]["name"]
                     login = (c.get("author") or {}).get("login", "")
                     if not should_keep(rclass, author, login, title):
                         continue
+                    bj_time = to_bj_time(c["commit"]["committer"]["date"])
+                    safe_msg = msg[:3000] + ("...(内容过长已截断)" if len(msg) > 3000 else "")
+                    raw_text = (
+                        f"📦 <b>仓库:</b> <code>{repo}</code>\n"
+                        f"👤 <b>提交者:</b> <code>{html.escape(author)}</code>\n"
+                        f"⏰ <b>合并时间(北京):</b> <code>{bj_time}</code>\n"
+                        f"🔗 <b>详情:</b> <a href=\"{c['html_url']}\">查看 Commit ({c['sha'][:7]})</a>\n\n"
+                        f"📝 <b>变动内容:</b>\n<code>{html.escape(safe_msg)}</code>"
+                    )
                     ai = ask_gemini(repo, rclass, "Commit", title, msg)
-                    tag = "📜【Class A 治理/规范】" if rclass == "A" else "📦【Class B 核心节点】"
-                    send_tg_split(f"{tag}{repo}\n👤 提交：{author}\n📝 变动内容：\n{msg[:2500]}\n🔗 {c['html_url']}", f"{tag}{repo}\n👤 提交：{author}\n📝 变动内容：\n{msg[:1800]}\n🤖 AI 研判：\n{ai}\n🔗 {c['html_url']}")
+                    ai_text = f"{raw_text}\n\n🤖 <b>AI 研判:</b>\n{html.escape(ai)}"
+                    send_tg_split(raw_text, ai_text)
                     sent += 1
-                    time.sleep(15.0)
+                    time.sleep(5.0)
         if rclass == "B":
             rels = gh_get(repo, "releases?per_page=5")
             if isinstance(rels, list):
                 valid = [x for x in rels if not x.get("draft")]
                 if valid and valid[0].get("tag_name"):
-                    tag_name = valid[0]["tag_name"]
+                    rel = valid[0]
+                    tag_name = rel["tag_name"]
                     rf = os.path.join(CACHE_DIR, f"{key}_release")
                     if tag_name != read_f(rf):
                         write_f(rf, tag_name)
-                        ai = ask_gemini(repo, "B", f"Release {tag_name}", valid[0].get("name") or tag_name, valid[0].get("body") or "")
-                        send_tg_split(f"🚀【发版警报】{repo} {tag_name}\n🔗 {valid[0]['html_url']}", f"🚀【发版警报】{repo} {tag_name}\n🤖 AI 研判：\n{ai}\n🔗 {valid[0]['html_url']}")
+                        rel_name = rel.get("name") or ""
+                        bj_pub = to_bj_time(rel.get("published_at", ""))
+                        raw_body = rel.get("body") or "无发布说明"
+                        safe_body = raw_body[:1400] + ("...(发布说明过长已截断)" if len(raw_body) > 1400 else "")
+                        rel_type = "预发布版 (Pre-release)" if rel.get("prerelease") else "正式版 (Mainnet/Stable)"
+                        raw_text = (
+                            f"🚀🚨【正式版本发布 / 发版双轨警报】\n\n"
+                            f"📦 <b>仓库:</b> <code>{repo}</code>\n"
+                            f"🏷️ <b>版本号:</b> <code>{html.escape(tag_name)}</code> ({rel_type})\n"
+                            f"📌 <b>版本标题:</b> <code>{html.escape(rel_name)}</code>\n"
+                            f"⏰ <b>发布时间(北京):</b> <code>{bj_pub}</code>\n"
+                            f"🔗 <b>发版详情:</b> <a href=\"{rel['html_url']}\">前往 GitHub Release</a>\n\n"
+                            f"📋 <b>更新日志摘要:</b>\n<code>{html.escape(safe_body)}</code>"
+                        )
+                        ai = ask_gemini(repo, "B", f"Release {tag_name}", rel_name or tag_name, raw_body)
+                        ai_text = f"{raw_text}\n\n🤖 <b>AI 研判:</b>\n{html.escape(ai)}"
+                        send_tg_split(raw_text, ai_text)
                         sent += 1
-                        time.sleep(15.0)
+                        time.sleep(5.0)
     if sent == 0 and EVENT_NAME == "workflow_dispatch":
         send_tg("✅ 手动测试成功！双路电报与 57 个区块链仓库基线已就绪，当前暂无新增动态。")
 
