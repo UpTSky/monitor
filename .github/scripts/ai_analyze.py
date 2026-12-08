@@ -78,9 +78,6 @@ def gh_get(repo, path):
     except Exception as e:
         print(f"GitHub API 请求失败 [{repo}/{path}]: {e}")
         return None
-
-
-def ask_gemini(repo, rclass, kind, title, body):
 def ask_gemini(repo, rclass, kind, title, body):
     if not GEMINI_API_KEY:
         return "未配置 GEMINI_API_KEY"
