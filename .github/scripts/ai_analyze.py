@@ -86,7 +86,7 @@ def ask_gemini(repo, rclass, kind, title, body):
         f"仓库：{repo}（{rclass}类）\n类型：{kind}\n标题：{title}\n详情：{body[:1200]}\n"
         f"1.核心改动 2.链上/代币影响 3.关注建议"
     )
-    body_obj = {"contents": [{"parts": [{"text": prompt}]}]}
+        body_obj = {"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"maxOutputTokens": 800, "thinkingConfig": {"thinkingBudget": 0}}}
     base = "https://generativelanguage." + "google" + "apis" + "." + "com/v1beta"
     models = ["gemini-2.5-flash", "gemini-flash-latest", "gemini-2.5-flash-lite"]
     try:
@@ -169,7 +169,7 @@ def main():
                     if not should_keep(rclass, author, login, title):
                         continue
                     bj_time = to_bj_time(c["commit"]["committer"]["date"])
-                    safe_msg = msg[:3000] + ("...(内容过长已截断)" if len(msg) > 3000 else "")
+                    safe_msg = msg[:2200] + ("...(内容过长已截断)" if len(msg) > 3000 else "")
                     raw_text = (
                         f"📦 <b>仓库:</b> <code>{repo}</code>\n"
                         f"👤 <b>提交者:</b> <code>{html.escape(author)}</code>\n"
