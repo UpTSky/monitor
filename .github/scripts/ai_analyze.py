@@ -81,7 +81,7 @@ def ask_gemini(repo, rclass, kind, title, body):
     )
     body_obj = {"contents": [{"parts": [{"text": prompt}]}]}
     err = ""
-    for m in ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-flash-latest"]:
+    for m in ["gemini-2.0-flash", "gemini-2.5-flash-lite"]:
         u = f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent?key={GEMINI_API_KEY}"
         try:
             res = http_json(u, {"Content-Type": "application/json"}, body_obj)
@@ -152,9 +152,9 @@ def main():
                         continue
                     ai = ask_gemini(repo, rclass, "Commit", title, msg)
                     tag = "📜【Class A 治理/规范】" if rclass == "A" else "📦【Class B 核心节点】"
-                    send_tg_split(f"{tag}{repo}\n👤 提交：{author}\n📝 标题：{title}\n🔗 {c['html_url']}", f"{tag}{repo}\n👤 提交：{author}\n📝 标题：{title}\n🤖 AI 研判：\n{ai}\n🔗 {c['html_url']}")
+                    send_tg_split(f"{tag}{repo}\n👤 提交：{author}\n📝 变动内容：\n{msg[:2500]}\n🔗 {c['html_url']}", f"{tag}{repo}\n👤 提交：{author}\n📝 变动内容：\n{msg[:1800]}\n🤖 AI 研判：\n{ai}\n🔗 {c['html_url']}")
                     sent += 1
-                    time.sleep(5.0)
+                    time.sleep(15.0)
         if rclass == "B":
             rels = gh_get(repo, "releases?per_page=5")
             if isinstance(rels, list):
@@ -167,7 +167,7 @@ def main():
                         ai = ask_gemini(repo, "B", f"Release {tag_name}", valid[0].get("name") or tag_name, valid[0].get("body") or "")
                         send_tg_split(f"🚀【发版警报】{repo} {tag_name}\n🔗 {valid[0]['html_url']}", f"🚀【发版警报】{repo} {tag_name}\n🤖 AI 研判：\n{ai}\n🔗 {valid[0]['html_url']}")
                         sent += 1
-                        time.sleep(5.0)
+                        time.sleep(15.0)
     if sent == 0 and EVENT_NAME == "workflow_dispatch":
         send_tg("✅ 手动测试成功！双路电报与 57 个区块链仓库基线已就绪，当前暂无新增动态。")
 
