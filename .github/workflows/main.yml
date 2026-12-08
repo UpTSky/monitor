@@ -14,27 +14,24 @@ jobs:
       - name: Checkout Code
         uses: actions/checkout@v4
 
-      - name: Auto Upgrade Script
+            - name: Auto Upgrade Script
         run: |
           python3 -c '
           p = ".github/scripts/ai_analyze.py"
           s = open(p, encoding="utf-8").read()
-          if "send_tg_split" not in s:
-              s = s.replace("timeout=25", "timeout=45").replace("time.sleep(3.2)", "time.sleep(5.0)")
-              s = s.replace("[\"gemini-2.0-flash\", \"gemini-2.5-flash\", \"gemini-flash-latest\"]", "[\"gemini-2.5-flash\", \"gemini-2.0-flash\", \"gemini-flash-latest\"]")
-              s = s.replace("err = f\"{m}:{e}\"", "err = f\"{m}:{e}\"\n            if \"429\" in str(e): time.sleep(15)\n            elif \"503\" in str(e) or \"timed out\" in str(e): time.sleep(5)")
-              s = s.replace("send_tg(f\"{tag}{repo}\\n👤 提交：{author}\\n📝 标题：{title}\\n🤖 AI 研判：\\n{ai}\\n🔗 {c[\x27html_url\x27]}\")", "send_tg_split(f\"{tag}{repo}\\n👤 提交：{author}\\n📝 标题：{title}\\n🔗 {c[\x27html_url\x27]}\", f\"{tag}{repo}\\n👤 提交：{author}\\n📝 标题：{title}\\n🤖 AI 研判：\\n{ai}\\n🔗 {c[\x27html_url\x27]}\")")
-              s = s.replace("send_tg(f\"🚀【发版警报】{repo} {tag_name}\\n🤖 AI 研判：\\n{ai}\\n🔗 {valid[0][\x27html_url\x27]}\")", "send_tg_split(f\"🚀【发版警报】{repo} {tag_name}\\n🔗 {valid[0][\x27html_url\x27]}\", f\"🚀【发版警报】{repo} {tag_name}\\n🤖 AI 研判：\\n{ai}\\n🔗 {valid[0][\x27html_url\x27]}\")")
-              s = s.replace("def send_tg(text):", "def send_tg_split(raw_t, ai_t):\n    send_tg(raw_t, TG_CHAT_ID)\n    send_tg(ai_t, TG_CHAT_ID_2)\n\ndef send_tg(text, target=None):")
-              s = s.replace("ids = [x for x in [TG_CHAT_ID, TG_CHAT_ID_2] if x]", "ids = [target] if target else [x for x in [TG_CHAT_ID, TG_CHAT_ID_2] if x]")
-              open(p, "w", encoding="utf-8").write(s)
-              print("Updated!")
+          s = s.replace("time.sleep(5.0)", "time.sleep(15.0)")
+          s = s.replace("[\"gemini-2.5-flash\", \"gemini-2.0-flash\", \"gemini-flash-latest\"]", "[\"gemini-2.0-flash\", \"gemini-2.5-flash-lite\"]")
+          s = s.replace("📝 标题：{title}\\n🔗", "📝 变动内容：\\n{msg[:2500]}\\n🔗")
+          s = s.replace("📝 标题：{title}\\n🤖 AI 研判：", "📝 变动内容：\\n{msg[:1800]}\\n🤖 AI 研判：")
+          open(p, "w", encoding="utf-8").write(s)
+          print("Patched OK!")
           '
           git config user.name "github-actions"
           git config user.email "actions@github.com"
           git add .github/scripts/ai_analyze.py
-          git commit -m "chore: auto upgrade script" || true
+          git commit -m "chore: fix 429 rate limit and include full commit body" || true
           git push || true
+
 
       - name: Restore/Save Commit Cache
         id: cache-sha
