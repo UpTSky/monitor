@@ -2,6 +2,7 @@ import os
 import re
 import json
 import time
+import html
 import urllib.request
 
 GH_TOKEN = os.environ.get("GH_TOKEN", "")
@@ -49,6 +50,8 @@ def should_keep(rclass, author, login, title):
     if BLACK_RE.search(title):
         return False
     return True
+
+
 def http_json(url, headers=None, payload=None):
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
     req = urllib.request.Request(url, data=data, headers=headers or {})
@@ -57,13 +60,14 @@ def http_json(url, headers=None, payload=None):
 
 
 def gh_get(repo, path):
-    url = "https://api." + f"https://github.com{repo}/{path}"
+    url = f"https://api.github.com/repos/{repo}/{path}"
     h = {"Accept": "application/vnd.github+json", "User-Agent": "Monitor"}
     if GH_TOKEN:
         h["Authorization"] = f"Bearer {GH_TOKEN}"
     try:
         return http_json(url, h)
-    except Exception:
+    except Exception as e:
+        print(f"GitHub API 请求失败 [{repo}/{path}]: {e}")
         return None
 
 
@@ -77,8 +81,8 @@ def ask_gemini(repo, rclass, kind, title, body):
     )
     body_obj = {"contents": [{"parts": [{"text": prompt}]}]}
     err = ""
-    for m in ["gemini-2.0-flash", "gemini-2.5-flash", "gemini-flash-latest"]:
-        u = "https://generativelanguage." + f"https://googleapis.com{m}:generateContent?key={GEMINI_API_KEY}"
+    for m in ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-flash-latest"]:
+        u = f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent?key={GEMINI_API_KEY}"
         try:
             res = http_json(u, {"Content-Type": "application/json"}, body_obj)
             return res["candidates"][0]["content"]["parts"][0]["text"].strip()
@@ -90,15 +94,20 @@ def ask_gemini(repo, rclass, kind, title, body):
 def send_tg(text):
     ids = [x for x in [TG_CHAT_ID, TG_CHAT_ID_2] if x]
     if not TG_BOT_TOKEN or not ids:
+        print("未配置 Telegram Token 或 Chat ID")
         return
-    u = "https://api." + f"telegram.org/bot{TG_BOT_TOKEN}/sendMessage"
+    u = f"https://api.telegram.org/bot{TG_BOT_TOKEN}/sendMessage"
     for cid in ids:
         try:
             http_json(u, {"Content-Type": "application/json"}, {
-                "chat_id": cid, "text": text, "disable_web_page_preview": True
+                "chat_id": cid,
+                "text": text[:4000],
+                "disable_web_page_preview": True
             })
         except Exception as e:
-            print("TG失败:", cid, e)
+            print("TG发送失败:", cid, e)
+
+
 def read_f(p):
     return open(p, "r", encoding="utf-8").read().strip() if os.path.exists(p) else ""
 
