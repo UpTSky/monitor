@@ -55,7 +55,7 @@ def should_keep(rclass, author, login, title):
 def http_json(url, headers=None, payload=None):
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
     req = urllib.request.Request(url, data=data, headers=headers or {})
-    with urllib.request.urlopen(req, timeout=25) as r:
+    with urllib.request.urlopen(req, timeout=45) as r:
         return json.loads(r.read().decode("utf-8"))
 
 
@@ -88,11 +88,17 @@ def ask_gemini(repo, rclass, kind, title, body):
             return res["candidates"][0]["content"]["parts"][0]["text"].strip()
         except Exception as e:
             err = f"{m}:{e}"
+            if "429" in str(e): time.sleep(15)
+            elif "503" in str(e) or "timed out" in str(e): time.sleep(5)
     return f"AI 分析异常: {err}"
 
 
-def send_tg(text):
-    ids = [x for x in [TG_CHAT_ID, TG_CHAT_ID_2] if x]
+def send_tg_split(raw_t, ai_t):
+    send_tg(raw_t, TG_CHAT_ID)
+    send_tg(ai_t, TG_CHAT_ID_2)
+
+def send_tg(text, target=None):
+    ids = [target] if target else [x for x in [TG_CHAT_ID, TG_CHAT_ID_2] if x]
     if not TG_BOT_TOKEN or not ids:
         print("未配置 Telegram Token 或 Chat ID")
         return
@@ -146,9 +152,9 @@ def main():
                         continue
                     ai = ask_gemini(repo, rclass, "Commit", title, msg)
                     tag = "📜【Class A 治理/规范】" if rclass == "A" else "📦【Class B 核心节点】"
-                    send_tg(f"{tag}{repo}\n👤 提交：{author}\n📝 标题：{title}\n🤖 AI 研判：\n{ai}\n🔗 {c['html_url']}")
+                    send_tg_split(f"{tag}{repo}\n👤 提交：{author}\n📝 标题：{title}\n🔗 {c['html_url']}", f"{tag}{repo}\n👤 提交：{author}\n📝 标题：{title}\n🤖 AI 研判：\n{ai}\n🔗 {c['html_url']}")
                     sent += 1
-                    time.sleep(3.2)
+                    time.sleep(5.0)
         if rclass == "B":
             rels = gh_get(repo, "releases?per_page=5")
             if isinstance(rels, list):
@@ -159,9 +165,9 @@ def main():
                     if tag_name != read_f(rf):
                         write_f(rf, tag_name)
                         ai = ask_gemini(repo, "B", f"Release {tag_name}", valid[0].get("name") or tag_name, valid[0].get("body") or "")
-                        send_tg(f"🚀【发版警报】{repo} {tag_name}\n🤖 AI 研判：\n{ai}\n🔗 {valid[0]['html_url']}")
+                        send_tg_split(f"🚀【发版警报】{repo} {tag_name}\n🔗 {valid[0]['html_url']}", f"🚀【发版警报】{repo} {tag_name}\n🤖 AI 研判：\n{ai}\n🔗 {valid[0]['html_url']}")
                         sent += 1
-                        time.sleep(3.2)
+                        time.sleep(5.0)
     if sent == 0 and EVENT_NAME == "workflow_dispatch":
         send_tg("✅ 手动测试成功！双路电报与 57 个区块链仓库基线已就绪，当前暂无新增动态。")
 
