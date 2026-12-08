@@ -81,6 +81,7 @@ def gh_get(repo, path):
 
 
 def ask_gemini(repo, rclass, kind, title, body):
+def ask_gemini(repo, rclass, kind, title, body):
     if not GEMINI_API_KEY:
         return "未配置 GEMINI_API_KEY"
     prompt = (
@@ -89,9 +90,18 @@ def ask_gemini(repo, rclass, kind, title, body):
         f"1.核心改动 2.链上/代币影响 3.关注建议"
     )
     body_obj = {"contents": [{"parts": [{"text": prompt}]}]}
+    base = "https://generativelanguage." + "https://googleapis.com"
+    models = ["gemini-2.5-flash", "gemini-flash-latest", "gemini-2.5-flash-lite"]
+    try:
+        m_list = http_json(f"{base}/models?key={GEMINI_API_KEY}").get("models", [])
+        avail = [x["name"].replace("models/", "") for x in m_list if "generateContent" in x.get("supportedGenerationMethods", []) and "flash" in x["name"].lower()]
+        if avail:
+            models = avail
+    except Exception:
+        pass
     err = ""
-    for m in ["gemini-2.5-flash", "gemini-2.0-flash"]:
-        u = "https://generativelanguage." + "googleapis.com" + f"/v1beta/models/{m}:generateContent?key={GEMINI_API_KEY}"
+    for m in models:
+        u = f"{base}/models/{m}:generateContent?key={GEMINI_API_KEY}"
         try:
             res = http_json(u, {"Content-Type": "application/json"}, body_obj)
             return res["candidates"][0]["content"]["parts"][0]["text"].strip()
