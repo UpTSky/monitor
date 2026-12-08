@@ -88,7 +88,7 @@ def ask_gemini(repo, rclass, kind, title, body):
     )
     body_obj = {"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"maxOutputTokens": 800, "thinkingConfig": {"thinkingBudget": 0}}}
     base = "https://generativelanguage." + "google" + "apis" + "." + "com/v1beta"
-        models = [
+    models = [
         "gemini-2.5-flash-lite",
         "gemini-2.5-flash",
         "gemini-3-flash-preview",
