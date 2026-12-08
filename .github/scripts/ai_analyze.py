@@ -69,7 +69,7 @@ def http_json(url, headers=None, payload=None):
 
 
 def gh_get(repo, path):
-    url = "https://" + "https://github.com" + f"/repos/{repo}/{path}"
+    url = "https://api." + "github.com" + f"/repos/{repo}/{path}"
     h = {"Accept": "application/vnd.github+json", "User-Agent": "Monitor"}
     if GH_TOKEN:
         h["Authorization"] = f"Bearer {GH_TOKEN}"
@@ -91,7 +91,7 @@ def ask_gemini(repo, rclass, kind, title, body):
     body_obj = {"contents": [{"parts": [{"text": prompt}]}]}
     err = ""
     for m in ["gemini-2.5-flash", "gemini-2.0-flash"]:
-        u = "https://" + "https://googleapis.com" + f"/v1beta/models/{m}:generateContent?key={GEMINI_API_KEY}"
+        u = "https://generativelanguage." + "googleapis.com" + f"/v1beta/models/{m}:generateContent?key={GEMINI_API_KEY}"
         try:
             res = http_json(u, {"Content-Type": "application/json"}, body_obj)
             return res["candidates"][0]["content"]["parts"][0]["text"].strip()
