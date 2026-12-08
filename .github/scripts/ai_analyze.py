@@ -88,7 +88,14 @@ def ask_gemini(repo, rclass, kind, title, body):
     )
     body_obj = {"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"maxOutputTokens": 800, "thinkingConfig": {"thinkingBudget": 0}}}
     base = "https://generativelanguage." + "google" + "apis" + "." + "com/v1beta"
-    models = ["gemini-2.5-flash", "gemini-flash-latest"]
+        models = [
+        "gemini-2.5-flash-lite",
+        "gemini-2.5-flash",
+        "gemini-3-flash-preview",
+        "gemini-flash-latest",
+        "gemma-3-27b-it",
+        "gemma-3-12b-it"
+    ]
     err = ""
     for m in models:
         u = f"{base}/models/{m}:generateContent?key={GEMINI_API_KEY}"
@@ -99,7 +106,7 @@ def ask_gemini(repo, rclass, kind, title, body):
             except Exception as e:
                 err = f"{m}:{e}"
                 if "429" in str(e):
-                    time.sleep(30)
+                    time.sleep(10)
                     continue
                 elif "404" in str(e) or "400" in str(e):
                     break
