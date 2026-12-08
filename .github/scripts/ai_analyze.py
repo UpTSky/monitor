@@ -86,7 +86,7 @@ def ask_gemini(repo, rclass, kind, title, body):
         f"仓库：{repo}（{rclass}类）\n类型：{kind}\n标题：{title}\n详情：{body[:1200]}\n"
         f"1.核心改动 2.链上/代币影响 3.关注建议"
     )
-        body_obj = {"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"maxOutputTokens": 800, "thinkingConfig": {"thinkingBudget": 0}}}
+    body_obj = {"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"maxOutputTokens": 800, "thinkingConfig": {"thinkingBudget": 0}}}
     base = "https://generativelanguage." + "google" + "apis" + "." + "com/v1beta"
     models = ["gemini-2.5-flash", "gemini-flash-latest", "gemini-2.5-flash-lite"]
     try:
