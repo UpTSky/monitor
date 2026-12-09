@@ -15,9 +15,8 @@ jobs:
       - name: Checkout Code
         uses: actions/checkout@v4
 
-      - name: Restore/Save Commit Cache
-        id: cache-sha
-        uses: actions/cache@v4
+      - name: Restore Commit Cache
+        uses: actions/cache/restore@v4
         with:
           path: .commit_cache
           key: commit-cache-all-repos-${{ github.run_id }}
@@ -32,3 +31,10 @@ jobs:
           TG_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           TG_CHAT_ID_2: ${{ secrets.TELEGRAM_ANALYSIS_CHAT_ID }}
         run: python3 -u .github/scripts/ai_analyze.py
+
+      - name: Force Save Commit Cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: .commit_cache
+          key: commit-cache-all-repos-${{ github.run_id }}
