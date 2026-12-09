@@ -39,6 +39,9 @@ CLASS_B_REPOS = [
 BOT_RE = re.compile(r"(dependabot|renovate|github-actions|mergify)\[bot\]|^dependabot$|^renovate$", re.I)
 WHITE_RE = re.compile(r"(release|mainnet|hardfork|hard-fork|hard fork|activation|upgrade|epoch|protocol[ _-]?version|emission|tokenomics|fee|burn|staking|reward|slash|governance|compliance|freeze|(^|[^a-z0-9])(eip|sip|cip|nep|bip)-[0-9]+)", re.I)
 BLACK_RE = re.compile(r"^(docs?|tests?|ci|build|style|lint|refactor|chore\((deps|ci|infra)\)|fix\((rpc|test|prune|provider)\))([(:!]|$)", re.I)
+SQUASH_PR_RE = re.compile(r"\(#\d+\)$")
+
+
 def to_bj_time(iso_str):
     if not iso_str:
         return ""
@@ -78,6 +81,8 @@ def gh_get(repo, path):
     except Exception as e:
         print(f"GitHub API 请求失败 [{repo}/{path}]: {e}")
         return None
+
+
 def ask_gemini(repo, rclass, kind, title, body):
     if not GEMINI_API_KEY:
         return "未配置 GEMINI_API_KEY"
@@ -86,7 +91,10 @@ def ask_gemini(repo, rclass, kind, title, body):
         f"仓库：{repo}（{rclass}类）\n类型：{kind}\n标题：{title}\n详情：{body[:1200]}\n"
         f"1.核心改动 2.链上/代币影响 3.关注建议"
     )
-    body_obj = {"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"maxOutputTokens": 800, "thinkingConfig": {"thinkingBudget": 0}}}
+    body_obj = {
+        "contents": [{"parts": [{"text": prompt}]}],
+        "generationConfig": {"maxOutputTokens": 800, "thinkingConfig": {"thinkingBudget": 0}}
+    }
     base = "https://generativelanguage." + "google" + "apis" + "." + "com/v1beta"
     models = [
         "gemini-2.5-flash-lite",
@@ -96,7 +104,6 @@ def ask_gemini(repo, rclass, kind, title, body):
         "gemma-3-27b-it",
         "gemma-3-12b-it"
     ]
-    err = ""
     for m in models:
         u = f"{base}/models/{m}:generateContent?key={GEMINI_API_KEY}"
         for attempt in range(2):
@@ -104,7 +111,6 @@ def ask_gemini(repo, rclass, kind, title, body):
                 res = http_json(u, {"Content-Type": "application/json"}, body_obj)
                 return res["candidates"][0]["content"]["parts"][0]["text"].strip()
             except Exception as e:
-                err = f"{m}:{e}"
                 if "429" in str(e):
                     time.sleep(10)
                     continue
@@ -113,7 +119,9 @@ def ask_gemini(repo, rclass, kind, title, body):
                 else:
                     time.sleep(5)
                     break
-    return f"AI 研判暂不可用（触发接口限流，请稍后关注）"
+    return "AI 研判暂不可用（触发接口限流，请稍后关注）"
+
+
 def send_tg(text, target=None):
     ids = [target] if target else [x for x in [TG_CHAT_ID, TG_CHAT_ID_2] if x]
     if not TG_BOT_TOKEN or not ids:
@@ -144,19 +152,115 @@ def read_f(p):
 def write_f(p, v):
     with open(p, "w", encoding="utf-8") as f:
         f.write(v)
+
+
+def read_json_f(p, default):
+    if os.path.exists(p):
+        try:
+            with open(p, "r", encoding="utf-8") as f:
+                return json.load(f)
+        except Exception:
+            pass
+    return default
+
+
+def write_json_f(p, data):
+    with open(p, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False)
+
+
 def main():
     os.makedirs(CACHE_DIR, exist_ok=True)
     repos = [(r, "A") for r in CLASS_A_REPOS] + [(r, "B") for r in CLASS_B_REPOS]
     sent = 0
+
     for repo, rclass in repos:
         key = repo.replace("/", "_")
-        commits = gh_get(repo, "commits?per_page=15")
+        pr_cache_file = os.path.join(CACHE_DIR, f"{key}_prs.json")
+        commit_cache_file = os.path.join(CACHE_DIR, key)
+
+        # 读取 PR 历史缓存（保存最近 200 条已处理 PR 编号和合并 SHA，防旧 PR 顶排重复）
+        pr_state = read_json_f(pr_cache_file, None)
+        is_first_pr_run = pr_state is None
+        if is_first_pr_run:
+            pr_state = {"pr_numbers": [], "merge_shas": []}
+
+        seen_prs = set(pr_state.get("pr_numbers", []))
+        seen_merge_shas = set(pr_state.get("merge_shas", []))
+
+        # 通道一：拉取已关闭 PR，100% 精确识别合入默认主分支的 PR
+        pulls = gh_get(repo, "pulls?state=closed&sort=updated&direction=desc&per_page=15")
+        if isinstance(pulls, list) and pulls:
+            merged_main_prs = []
+            for pr in pulls:
+                if not pr.get("merged_at"):
+                    continue
+                base_info = pr.get("base") or {}
+                default_branch = (base_info.get("repo") or {}).get("default_branch", "")
+                if default_branch and base_info.get("ref") != default_branch:
+                    continue
+                merged_main_prs.append(pr)
+
+            # 按合并时间从旧到新排序
+            merged_main_prs.sort(key=lambda x: x.get("merged_at", ""))
+
+            if is_first_pr_run:
+                # 首次运行静默建立历史基线，仅保留最新一条作为首发通知，避免历史刷屏
+                for pr in merged_main_prs[:-1]:
+                    seen_prs.add(pr["number"])
+                    if pr.get("merge_commit_sha"):
+                        seen_merge_shas.add(pr["merge_commit_sha"])
+                target_prs = merged_main_prs[-1:]
+            else:
+                target_prs = [pr for pr in merged_main_prs if pr["number"] not in seen_prs]
+
+            for pr in target_prs:
+                pr_num = pr["number"]
+                seen_prs.add(pr_num)
+                m_sha = pr.get("merge_commit_sha") or ""
+                if m_sha:
+                    seen_merge_shas.add(m_sha)
+
+                title = pr.get("title") or ""
+                user_info = pr.get("user") or {}
+                login = user_info.get("login", "")
+                author = login
+
+                if not should_keep(rclass, author, login, title):
+                    continue
+
+                bj_time = to_bj_time(pr.get("merged_at"))
+                raw_body = pr.get("body") or "无详细描述"
+                full_content = f"Merge {repo}#{pr_num}: {title}\n\n{raw_body}"
+                safe_msg = full_content[:2200] + ("...(内容过长已截断)" if len(full_content) > 2200 else "")
+                short_sha = m_sha[:7] if m_sha else f"PR#{pr_num}"
+
+                raw_text = (
+                    f"📦 <b>仓库:</b> {repo}\n"
+                    f"👤 <b>提交者:</b> {html.escape(author)}\n"
+                    f"⏰ <b>合并时间(北京):</b> {bj_time}\n"
+                    f"🔗 <b>详情:</b> <a href=\"{pr['html_url']}\">查看合并 PR #{pr_num} ({short_sha})</a>\n\n"
+                    f"📝 <b>变动内容:</b>\n{html.escape(safe_msg)}"
+                )
+
+                ai = ask_gemini(repo, rclass, f"Merged PR #{pr_num}", title, raw_body)
+                ai_text = f"{raw_text}\n\n🤖 <b>AI 研判:</b>\n{html.escape(ai)}"
+                send_tg_split(raw_text, ai_text)
+                sent += 1
+                time.sleep(5.0)
+
+            # 更新并裁剪缓存列表，防止无限膨胀
+            pr_state["pr_numbers"] = list(seen_prs)[-200:]
+            pr_state["merge_shas"] = list(seen_merge_shas)[-200:]
+            write_json_f(pr_cache_file, pr_state)
+
+        # 通道二：检查主分支 commits，仅拾取“未走 PR 的直接推送 (Direct Push)”
+        commits = gh_get(repo, "commits?per_page=10")
         if isinstance(commits, list) and commits:
             top = commits[0]["sha"]
-            cf = os.path.join(CACHE_DIR, key)
-            last = read_f(cf)
+            last = read_f(commit_cache_file)
             if top != last:
-                write_f(cf, top)
+                write_f(commit_cache_file, top)
                 items = []
                 for c in commits:
                     if c["sha"] == last:
@@ -164,28 +268,40 @@ def main():
                     items.append(c)
                     if not last:
                         break
+
                 for c in reversed(items):
+                    c_sha = c["sha"]
                     msg = c["commit"]["message"]
                     title = msg.splitlines()[0] if msg else ""
+
+                    # 若已由通道一处理，或带有明显 PR 合并特征（多父节点 / 压缩合并编号），直接跳过
+                    if c_sha in seen_merge_shas:
+                        continue
+                    if len(c.get("parents", [])) >= 2 or bool(SQUASH_PR_RE.search(title.strip())):
+                        continue
+
                     author = c["commit"]["author"]["name"]
                     login = (c.get("author") or {}).get("login", "")
                     if not should_keep(rclass, author, login, title):
                         continue
+
                     bj_time = to_bj_time(c["commit"]["committer"]["date"])
-                    safe_msg = msg[:2200] + ("...(内容过长已截断)" if len(msg) > 3000 else "")
+                    safe_msg = msg[:2200] + ("...(内容过长已截断)" if len(msg) > 2200 else "")
                     raw_text = (
                         f"📦 <b>仓库:</b> {repo}\n"
                         f"👤 <b>提交者:</b> {html.escape(author)}\n"
-                        f"⏰ <b>合并时间(北京):</b> {bj_time}\n"
-                        f"🔗 <b>详情:</b> <a href=\"{c['html_url']}\">查看 Commit ({c['sha'][:7]})</a>\n\n"
+                        f"⏰ <b>推送时间(北京):</b> {bj_time}\n"
+                        f"🔗 <b>详情:</b> <a href=\"{c['html_url']}\">查看直推 Commit ({c_sha[:7]})</a>\n\n"
                         f"📝 <b>变动内容:</b>\n{html.escape(safe_msg)}"
                     )
 
-                    ai = ask_gemini(repo, rclass, "Commit", title, msg)
+                    ai = ask_gemini(repo, rclass, "Direct Push Commit", title, msg)
                     ai_text = f"{raw_text}\n\n🤖 <b>AI 研判:</b>\n{html.escape(ai)}"
                     send_tg_split(raw_text, ai_text)
                     sent += 1
                     time.sleep(5.0)
+
+        # 通道三：B类仓库 Release 发版警报
         if rclass == "B":
             rels = gh_get(repo, "releases?per_page=5")
             if isinstance(rels, list):
@@ -215,6 +331,7 @@ def main():
                         send_tg_split(raw_text, ai_text)
                         sent += 1
                         time.sleep(5.0)
+
     if sent == 0 and EVENT_NAME == "workflow_dispatch":
         send_tg("✅ 手动测试成功！双路电报与 57 个区块链仓库基线已就绪，当前暂无新增动态。")
 
