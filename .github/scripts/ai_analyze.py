@@ -95,12 +95,17 @@ def ask_gemini(repo, rclass, kind, title, body):
     body_obj = {"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"maxOutputTokens": 800, "thinkingConfig": {"thinkingBudget": 0}}}
     base = "https://generativelanguage." + "google" + "apis" + "." + "com/v1beta"
     models = [
+        "gemini-3.5-flash-lite",
+        "gemini-3.1-flash-lite",
+        "gemini-3.8-flash",
+        "gemini-3.6-flash",
+        "gemini-3-flash",
+        "gemini-4-hydrogen",
         "gemini-2.5-flash-lite",
-        "gemini-2.5-flash",
-        "gemini-3-flash-preview",
-        "gemini-flash-latest",
-        "gemma-3-27b-it",
-        "gemma-3-12b-it"
+        "gemma-4-31b-it",
+        "gemma-4-31b",
+        "gemma-4-26b-it",
+        "gemma-4-26b"
     ]
     for m in models:
         u = f"{base}/models/{m}:generateContent?key={GEMINI_API_KEY}"
