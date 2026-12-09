@@ -68,7 +68,7 @@ def should_keep(rclass, author, login, title):
 def http_json(url, headers=None, payload=None):
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
     req = urllib.request.Request(url, data=data, headers=headers or {})
-    with urllib.request.urlopen(req, timeout=15) as r:
+    with urllib.request.urlopen(req, timeout=20) as r:
         return json.loads(r.read().decode("utf-8"))
 
 
@@ -80,7 +80,7 @@ def gh_get(repo, path):
     try:
         return http_json(url, h)
     except Exception as e:
-        print(f"GitHub API 请求失败 [{repo}/{path}]: {e}")
+        print(f"    ⚠️ GitHub API 请求失败 [{repo}/{path}]: {e}")
         return None
 
 
@@ -92,7 +92,6 @@ def ask_gemini(repo, rclass, kind, title, body):
         f"仓库：{repo}（{rclass}类）\n类型：{kind}\n标题：{title}\n详情：{body[:1200]}\n"
         f"1.核心改动 2.链上/代币影响 3.关注建议"
     )
-    body_obj = {"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"maxOutputTokens": 800, "thinkingConfig": {"thinkingBudget": 0}}}
     base = "https://generativelanguage." + "google" + "apis" + "." + "com/v1beta"
     models = [
         "gemini-3.5-flash-lite",
@@ -109,19 +108,31 @@ def ask_gemini(repo, rclass, kind, title, body):
     ]
     for m in models:
         u = f"{base}/models/{m}:generateContent?key={GEMINI_API_KEY}"
-        for attempt in range(2):
-            try:
-                res = http_json(u, {"Content-Type": "application/json"}, body_obj)
-                return res["candidates"][0]["content"]["parts"][0]["text"].strip()
-            except Exception as e:
-                if "429" in str(e):
-                    time.sleep(10)
-                    continue
-                elif "404" in str(e) or "400" in str(e):
-                    break
-                else:
-                    time.sleep(5)
-                    break
+        gen_cfg = {"maxOutputTokens": 800}
+        if not m.startswith("gemma-"):
+            gen_cfg["thinkingConfig"] = {"thinkingBudget": 0}
+        body_obj = {
+            "contents": [{"parts": [{"text": prompt}]}],
+            "generationConfig": gen_cfg
+        }
+        try:
+            res = http_json(u, {"Content-Type": "application/json"}, body_obj)
+            ans = res["candidates"][0]["content"]["parts"][0]["text"].strip()
+            print(f"    🤖 AI 分析成功 (使用模型: {m})")
+            return ans
+        except Exception as e:
+            err_str = str(e)
+            if "429" in err_str:
+                print(f"    ⏳ 模型 {m} 触发限流(429)，切换下一个模型...")
+                time.sleep(1.5)
+                continue
+            elif "404" in err_str or "400" in err_str:
+                continue
+            else:
+                print(f"    ⚠️ 模型 {m} 异常({err_str})，尝试下一个...")
+                time.sleep(2)
+                continue
+    print("    ❌ 所有模型均不可用或已达限额")
     return "AI 研判暂不可用（触发接口限流，请稍后关注）"
 
 
@@ -131,14 +142,18 @@ def send_tg(text, target=None):
         return
     u = "https://" + "api.telegram.org" + f"/bot{TG_BOT_TOKEN}/sendMessage"
     for cid in ids:
-        try:
-            http_json(u, {"Content-Type": "application/json"}, {
-                "chat_id": cid, "parse_mode": "HTML",
-                "text": text[:4096], "disable_web_page_preview": True
-            })
-            time.sleep(1)
-        except Exception as e:
-            print("TG发送失败:", cid, e)
+        for attempt in range(3):
+            try:
+                http_json(u, {"Content-Type": "application/json"}, {
+                    "chat_id": cid, "parse_mode": "HTML",
+                    "text": text[:4096], "disable_web_page_preview": True
+                })
+                print(f"    📨 TG 推送成功 -> {cid}")
+                time.sleep(1)
+                break
+            except Exception as e:
+                print(f"    ⚠️ TG 发送失败 (第 {attempt + 1}/3 次) [{cid}]: {e}")
+                time.sleep(3)
 
 
 def send_tg_split(raw_t, ai_t):
@@ -176,11 +191,19 @@ def main():
     start_time = time.time()
     os.makedirs(CACHE_DIR, exist_ok=True)
     repos = [(r, "A") for r in CLASS_A_REPOS] + [(r, "B") for r in CLASS_B_REPOS]
+    total_repos = len(repos)
     sent = 0
-    for repo, rclass in repos:
+    active_repos = []
+
+    print(f"🚀 开始巡检，共 {total_repos} 个仓库 (A类: {len(CLASS_A_REPOS)} 个, B类: {len(CLASS_B_REPOS)} 个)\n" + "=" * 50)
+
+    for idx, (repo, rclass) in enumerate(repos, 1):
         if time.time() - start_time > MAX_RUN_SECONDS:
-            print(f"运行已达 {MAX_RUN_SECONDS // 60} 分钟安全上限，主动退出以保障保存缓存。")
+            print(f"\n⏰ 运行已达 {MAX_RUN_SECONDS // 60} 分钟安全上限，主动退出以保障保存缓存。")
             break
+
+        print(f"[{idx}/{total_repos}] 检查 {repo} ({rclass}类)...")
+        repo_events = 0
 
         key = repo.replace("/", "_")
         pr_cache_file = os.path.join(CACHE_DIR, f"{key}_prs.json")
@@ -213,14 +236,18 @@ def main():
                     new_merged_prs.append(pr)
 
             write_json_set(pr_cache_file, seen_prs)
+            if is_first_pr_run:
+                print(f"    🆕 首次运行，已建立 PR 历史基线 ({len(seen_prs)} 条)")
 
             for pr in reversed(new_merged_prs):
                 title = pr.get("title") or ""
                 user_obj = pr.get("user") or {}
                 login = user_obj.get("login", "")
-                if not should_keep(rclass, login, login, title):
-                    continue
                 pr_num = pr.get("number")
+                if not should_keep(rclass, login, login, title):
+                    print(f"    ⏭️ 过滤低价值 PR #{pr_num}: {title[:60]}")
+                    continue
+                print(f"    ✨ 发现新合并 PR #{pr_num}: {title[:60]}")
                 bj_time = to_bj_time(pr.get("merged_at", ""))
                 body_raw = pr.get("body") or "无详细说明"
                 full_msg = f"Merge PR #{pr_num}: {title}\n\n{body_raw}"
@@ -236,6 +263,7 @@ def main():
                 ai_text = f"{raw_text}\n\n🤖 <b>AI 研判:</b>\n{html.escape(ai)}"
                 send_tg_split(raw_text, ai_text)
                 sent += 1
+                repo_events += 1
                 time.sleep(3.0)
 
         commits = gh_get(repo, "commits?per_page=10")
@@ -245,6 +273,8 @@ def main():
             last = read_f(cf)
             if top != last:
                 write_f(cf, top)
+                if not last:
+                    print(f"    🆕 首次运行，已建立 Commit 基线 ({top[:7]})")
                 items = []
                 for c in commits:
                     if c["sha"] == last:
@@ -263,7 +293,9 @@ def main():
                     author = c["commit"]["author"]["name"]
                     login = (c.get("author") or {}).get("login", "")
                     if not should_keep(rclass, author, login, title):
+                        print(f"    ⏭️ 过滤低价值 Commit ({c_sha[:7]}): {title[:60]}")
                         continue
+                    print(f"    ✨ 发现直接推送 Commit ({c_sha[:7]}): {title[:60]}")
                     bj_time = to_bj_time(c["commit"]["committer"]["date"])
                     safe_msg = msg[:2200] + ("...(内容过长已截断)" if len(msg) > 2200 else "")
                     raw_text = (
@@ -277,6 +309,7 @@ def main():
                     ai_text = f"{raw_text}\n\n🤖 <b>AI 研判:</b>\n{html.escape(ai)}"
                     send_tg_split(raw_text, ai_text)
                     sent += 1
+                    repo_events += 1
                     time.sleep(3.0)
 
         if rclass == "B":
@@ -287,8 +320,10 @@ def main():
                     rel = valid[0]
                     tag_name = rel["tag_name"]
                     rf = os.path.join(CACHE_DIR, f"{key}_release")
-                    if tag_name != read_f(rf):
+                    last_tag = read_f(rf)
+                    if tag_name != last_tag:
                         write_f(rf, tag_name)
+                        print(f"    🚀 发现新版本发布: {tag_name} (旧版本: {last_tag or '无'})")
                         rel_name = rel.get("name") or ""
                         bj_pub = to_bj_time(rel.get("published_at", ""))
                         raw_body = rel.get("body") or "无发布说明"
@@ -307,7 +342,21 @@ def main():
                         ai_text = f"{raw_text}\n\n🤖 <b>AI 研判:</b>\n{html.escape(ai)}"
                         send_tg_split(raw_text, ai_text)
                         sent += 1
+                        repo_events += 1
                         time.sleep(3.0)
+
+        if repo_events > 0:
+            active_repos.append(f"{repo} ({repo_events}条)")
+        else:
+            print("    - 无新增动态")
+
+    elapsed = int(time.time() - start_time)
+    print("=" * 50)
+    print(f"🏁 巡检完成！耗时 {elapsed} 秒，共推送 {sent} 条有效动态。")
+    if active_repos:
+        print(f"📌 有更新的仓库 ({len(active_repos)} 个): {', '.join(active_repos)}")
+    else:
+        print("📌 本轮所有仓库均无新增动态。")
 
     if sent == 0 and EVENT_NAME == "workflow_dispatch":
         send_tg("✅ 手动测试成功！双路电报与 57 个区块链仓库基线已就绪，当前暂无新增动态。")
