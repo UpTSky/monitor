@@ -4,6 +4,7 @@ import json
 import time
 import html
 import urllib.request
+import urllib.error
 from datetime import datetime, timezone, timedelta
 
 GH_TOKEN = os.environ.get("GH_TOKEN", "")
@@ -65,11 +66,19 @@ def should_keep(rclass, author, login, title):
     return True
 
 
-def http_json(url, headers=None, payload=None):
+def http_json(url, headers=None, payload=None, timeout=45):
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
     req = urllib.request.Request(url, data=data, headers=headers or {})
-    with urllib.request.urlopen(req, timeout=20) as r:
-        return json.loads(r.read().decode("utf-8"))
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.loads(r.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        err_body = ""
+        try:
+            err_body = e.read().decode("utf-8", errors="ignore")[:250].replace("\n", " ")
+        except Exception:
+            pass
+        raise RuntimeError(f"HTTP Error {e.code}: {e.reason} | {err_body}")
 
 
 def gh_get(repo, path):
@@ -78,7 +87,7 @@ def gh_get(repo, path):
     if GH_TOKEN:
         h["Authorization"] = f"Bearer {GH_TOKEN}"
     try:
-        return http_json(url, h)
+        return http_json(url, h, timeout=20)
     except Exception as e:
         print(f"    ⚠️ GitHub API 请求失败 [{repo}/{path}]: {e}")
         return None
@@ -115,25 +124,39 @@ def ask_gemini(repo, rclass, kind, title, body):
             "contents": [{"parts": [{"text": prompt}]}],
             "generationConfig": gen_cfg
         }
-        try:
-            res = http_json(u, {"Content-Type": "application/json"}, body_obj)
-            ans = res["candidates"][0]["content"]["parts"][0]["text"].strip()
-            print(f"    🤖 AI 分析成功 (使用模型: {m})")
-            return ans
-        except Exception as e:
-            err_str = str(e)
-            if "429" in err_str:
-                print(f"    ⏳ 模型 {m} 触发限流(429)，切换下一个模型...")
-                time.sleep(1.5)
-                continue
-            elif "404" in err_str or "400" in err_str:
-                continue
-            else:
-                print(f"    ⚠️ 模型 {m} 异常({err_str})，尝试下一个...")
-                time.sleep(2)
-                continue
+        for attempt in range(2):
+            try:
+                res = http_json(u, {"Content-Type": "application/json"}, body_obj, timeout=45)
+                ans = res["candidates"][0]["content"]["parts"][0]["text"].strip()
+                print(f"    🤖 AI 分析成功 (使用模型: {m})")
+                return ans
+            except Exception as e:
+                err_str = str(e)
+                if "429" in err_str:
+                    print(f"    ⏳ 模型 {m} 触发限流(429)，切换下一个模型...")
+                    time.sleep(1.5)
+                    break
+                elif "503" in err_str and attempt == 0:
+                    print(f"    🔄 模型 {m} 瞬时过载(503)，等待 4 秒后重试一次...")
+                    time.sleep(4)
+                    continue
+                elif "404" in err_str or "400" in err_str:
+                    print(f"    🚫 模型 {m} 跳过({err_str})")
+                    break
+                else:
+                    print(f"    ⚠️ 模型 {m} 异常({err_str})，尝试下一个...")
+                    time.sleep(2)
+                    break
     print("    ❌ 所有模型均不可用或已达限额")
     return "AI 研判暂不可用（触发接口限流，请稍后关注）"
+
+
+def throttle_sleep(repo_events):
+    if repo_events > 3:
+        print(f"    🛡️ 单仓库连续推送第 {repo_events} 条，触发防刷屏平滑冷却 (6.0秒)...")
+        time.sleep(6.0)
+    else:
+        time.sleep(3.5)
 
 
 def send_tg(text, target=None):
@@ -264,7 +287,7 @@ def main():
                 send_tg_split(raw_text, ai_text)
                 sent += 1
                 repo_events += 1
-                time.sleep(3.0)
+                throttle_sleep(repo_events)
 
         commits = gh_get(repo, "commits?per_page=10")
         if isinstance(commits, list) and commits:
@@ -310,7 +333,7 @@ def main():
                     send_tg_split(raw_text, ai_text)
                     sent += 1
                     repo_events += 1
-                    time.sleep(3.0)
+                    throttle_sleep(repo_events)
 
         if rclass == "B":
             rels = gh_get(repo, "releases?per_page=5")
@@ -343,7 +366,7 @@ def main():
                         send_tg_split(raw_text, ai_text)
                         sent += 1
                         repo_events += 1
-                        time.sleep(3.0)
+                        throttle_sleep(repo_events)
 
         if repo_events > 0:
             active_repos.append(f"{repo} ({repo_events}条)")
