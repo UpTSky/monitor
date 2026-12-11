@@ -1,149 +1,40 @@
-name: Auto Patch ai_analyze.py
+name: Token GitHub Monitor (Four-Layer Funnel + Dual-Track)
 
 on:
   workflow_dispatch:
 
-permissions:
-  contents: write
+concurrency:
+  group: monitor-lock
+  cancel-in-progress: false
 
 jobs:
-  patch:
+  monitor:
     runs-on: ubuntu-latest
+    timeout-minutes: 55
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
 
-      - name: Patch ai_analyze.py Safely
-        run: |
-          python3 - << 'EOF'
-          p = ".github/scripts/ai_analyze.py"
-          with open(p, "r", encoding="utf-8") as f:
-              code = f.read()
+      - name: Restore Commit Cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .commit_cache
+          key: commit-cache-all-repos-${{ github.run_id }}
+          restore-keys: |
+            commit-cache-all-repos-
 
-          if "import urllib.error" not in code:
-              code = code.replace("import urllib.request\n", "import urllib.request\nimport urllib.error\n")
+      - name: Run AI Analysis Script
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          TG_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TG_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TG_CHAT_ID_2: ${{ secrets.TELEGRAM_ANALYSIS_CHAT_ID }}
+        run: python3 -u .github/scripts/ai_analyze.py
 
-          start_marker = "def http_json("
-          end_marker = "def send_tg("
-          s_idx = code.find(start_marker)
-          e_idx = code.find(end_marker)
-
-          new_block = '''def http_json(url, headers=None, payload=None, timeout=45):
-              data = json.dumps(payload).encode("utf-8") if payload is not None else None
-              req = urllib.request.Request(url, data=data, headers=headers or {})
-              try:
-                  with urllib.request.urlopen(req, timeout=timeout) as r:
-                      return json.loads(r.read().decode("utf-8"))
-              except urllib.error.HTTPError as e:
-                  err_body = ""
-                  try:
-                      err_body = e.read().decode("utf-8", errors="ignore")[:250].replace("\\n", " ")
-                  except Exception:
-                      pass
-                  raise RuntimeError(f"HTTP Error {e.code}: {e.reason} | {err_body}")
-
-
-          def gh_get(repo, path):
-              url = "https://api." + "github.com" + f"/repos/{repo}/{path}"
-              h = {"Accept": "application/vnd.github+json", "User-Agent": "Monitor"}
-              if GH_TOKEN:
-                  h["Authorization"] = f"Bearer {GH_TOKEN}"
-              try:
-                  return http_json(url, h, timeout=20)
-              except Exception as e:
-                  print(f"    ⚠️ GitHub API 请求失败 [{repo}/{path}]: {e}")
-                  return None
-
-
-          def ask_gemini(repo, rclass, kind, title, body):
-              if not GEMINI_API_KEY:
-                  return "未配置 GEMINI_API_KEY"
-              prompt = (
-                  f"你是区块链技术情报员，用简体中文150字内分三点客观分析（勿用Markdown）：\\n"
-                  f"仓库：{repo}（{rclass}类）\\n类型：{kind}\\n标题：{title}\\n详情：{body[:1200]}\\n"
-                  f"1.核心改动 2.链上/代币影响 3.关注建议"
-              )
-              base = "https://generativelanguage." + "google" + "apis" + "." + "com/v1beta"
-              models = [
-                  "gemini-3.5-flash-lite",
-                  "gemini-3.1-flash-lite",
-                  "gemini-3.8-flash",
-                  "gemini-3.6-flash",
-                  "gemini-3-flash",
-                  "gemini-4-hydrogen",
-                  "gemini-2.5-flash-lite",
-                  "gemma-4-31b-it",
-                  "gemma-4-31b",
-                  "gemma-4-26b-it",
-                  "gemma-4-26b"
-              ]
-              for m in models:
-                  u = f"{base}/models/{m}:generateContent?key={GEMINI_API_KEY}"
-                  gen_cfg = {"maxOutputTokens": 800}
-                  if not m.startswith("gemma-"):
-                      gen_cfg["thinkingConfig"] = {"thinkingBudget": 0}
-                  body_obj = {
-                      "contents": [{"parts": [{"text": prompt}]}],
-                      "generationConfig": gen_cfg
-                  }
-                  for attempt in range(2):
-                      try:
-                          res = http_json(u, {"Content-Type": "application/json"}, body_obj, timeout=45)
-                          ans = res["candidates"][0]["content"]["parts"][0]["text"].strip()
-                          print(f"    🤖 AI 分析成功 (使用模型: {m})")
-                          return ans
-                      except Exception as e:
-                          err_str = str(e)
-                          if "429" in err_str:
-                              print(f"    ⏳ 模型 {m} 触发限流(429)，切换下一个模型...")
-                              time.sleep(1.5)
-                              break
-                          elif "503" in err_str and attempt == 0:
-                              print(f"    🔄 模型 {m} 瞬时过载(503)，等待 4 秒后重试一次...")
-                              time.sleep(4)
-                              continue
-                          elif "404" in err_str or "400" in err_str:
-                              print(f"    🚫 模型 {m} 跳过({err_str})")
-                              break
-                          else:
-                              print(f"    ⚠️ 模型 {m} 异常({err_str})，尝试下一个...")
-                              time.sleep(2)
-                              break
-              print("    ❌ 所有模型均不可用或已达限额")
-              return "AI 研判暂不可用（触发接口限流，请稍后关注）"
-
-
-          def throttle_sleep(repo_events):
-              if repo_events > 3:
-                  print(f"    🛡️ 单仓库连续推送第 {repo_events} 条，触发防刷屏平滑冷却 (6.0秒)...")
-                  time.sleep(6.0)
-              else:
-                  time.sleep(3.5)
-
-
-          '''
-          import textwrap
-          new_block = textwrap.dedent(new_block)
-
-          if s_idx != -1 and e_idx != -1:
-              code = code[:s_idx] + new_block + code[e_idx:]
-          else:
-              raise RuntimeError("未找到目标函数标记")
-
-          code = code.replace("time.sleep(3.0)", "throttle_sleep(repo_events)")
-
-          with open(p, "w", encoding="utf-8") as f:
-              f.write(code)
-          print("✅ ai_analyze.py 自动升级完成！")
-          EOF
-
-      - name: Verify Python Syntax
-        run: python3 -m py_compile .github/scripts/ai_analyze.py
-
-      - name: Commit and Push
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@https://github.com"
-          git add .github/scripts/ai_analyze.py
-          git commit -m "chore: upgrade ai_analyze.py with 503 retry, 45s timeout and 400/404 logs"
-          git push
+      - name: Force Save Commit Cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: .commit_cache
+          key: commit-cache-all-repos-${{ github.run_id }}
