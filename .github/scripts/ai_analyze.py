@@ -19,7 +19,8 @@ MAX_RUN_SECONDS = 40 * 60
 
 CLASS_A_REPOS = [
     "starknet-io/SNIPs", "sui-foundation/sips", "ArbitrumFoundation/governance", "ZKsync-Association/zk-governance",
-    "aave-dao/aave-proposals-v3", "ethereum/consensus-specs", "ethereum-optimism/specs", "monad-crypto/protocols"
+    "aave-dao/aave-proposals-v3", "ethereum/consensus-specs", "ethereum-optimism/specs", "monad-crypto/protocols",
+    "solana-foundation/solana-improvement-documents", "bitcoin/bips", "ethereum/EIPs", "cosmos/cips"
 ]
 
 CLASS_B_REPOS = [
@@ -35,11 +36,18 @@ CLASS_B_REPOS = [
     "near/nearcore", "sei-protocol/sei-chain", "matter-labs/zksync-era", "scroll-tech/scroll",
     "taikoxyz/taiko-mono", "Layr-Labs/eigenlayer-contracts", "Layr-Labs/eigenlayer-middleware", "babylonlabs-io/babylon",
     "hyperlane-xyz/hyperlane-monorepo", "jito-foundation/jito-solana", "sigp/lighthouse", "matter-labs/era-contracts",
-    "celestiaorg/celestia-app"
+    "celestiaorg/celestia-app", "Uniswap/v4-core", "Uniswap/governance", "hyperliquid-dex/node",
+    "pendle-finance/pendle-core-v2-public", "sky-ecosystem/dss", "smartcontractkit/chainlink", "lidofinance/core",
+    "wormhole-foundation/wormhole", "ethena-labs/ethena-minting-client"
 ]
 
 BOT_RE = re.compile(r"(dependabot|renovate|github-actions|mergify)\[bot\]|^dependabot$|^renovate$", re.I)
-WHITE_RE = re.compile(r"(release|mainnet|hardfork|hard-fork|hard fork|activation|upgrade|epoch|protocol[ _-]?version|emission|tokenomics|fee|burn|staking|reward|slash|governance|compliance|freeze|(^|[^a-z0-9])(eip|sip|cip|nep|bip)-[0-9]+)", re.I)
+WHITE_RE = re.compile(
+    r"(release|mainnet|hardfork|hard-fork|hard fork|activation|upgrade|epoch|protocol[ _-]?version|"
+    r"emission|tokenomics|fee|fee[ _-]?switch|burn|buyback|inflation|halving|airdrop|vault|oracle|"
+    r"staking|reward|slash|governance|compliance|freeze|(^|[^a-z0-9])(eip|sip|cip|nep|bip|simd)-[0-9]+)",
+    re.I
+)
 BLACK_RE = re.compile(r"^(docs?|tests?|ci|build|style|lint|refactor|chore\((deps|ci|infra)\)|fix\((rpc|test|prune|provider)\))([(:!]|$)", re.I)
 SQUASH_PR_RE = re.compile(r"\(#\d+\)$")
 
@@ -382,7 +390,7 @@ def main():
         print("📌 本轮所有仓库均无新增动态。")
 
     if sent == 0 and EVENT_NAME == "workflow_dispatch":
-        send_tg("✅ 手动测试成功！双路电报与 57 个区块链仓库基线已就绪，当前暂无新增动态。")
+        send_tg(f"✅ 手动测试成功！双路电报与 {total_repos} 个区块链仓库基线已就绪，当前暂无新增动态。")
 
 
 if __name__ == "__main__":
