@@ -1,0 +1,331 @@
+import os
+import re
+import json
+import time
+import html
+import urllib.request
+import urllib.error
+from datetime import datetime, timezone, timedelta
+
+GH_TOKEN = os.environ.get("GH_TOKEN", "")
+TG_BOT_TOKEN = os.environ.get("TG_BOT_TOKEN", "")
+TG_CHAT_ID = os.environ.get("TG_CHAT_ID", "")
+EVENT_NAME = os.environ.get("GITHUB_EVENT_NAME", "")
+
+CACHE_DIR = ".commit_cache_raw"
+MAX_RUN_SECONDS = 30 * 60
+
+# 13 个剩余有真实公开 GitHub 仓库的代币（零 AI 推理，仅纯代码动态推送）
+RAW_REPOS = [
+    # 新核实通过的 PayFi 与 AI 接口库
+    "00labs/huma-contracts",             # H (Huma Finance)
+    "veniceai/api-docs",                 # VVV (Venice AI)
+    # 此前核实的 AI / DePIN / 验证节点与边缘生态库
+    "carv-protocol/verifier",            # CARV
+    "FLock-io/FLock-validator",          # FLOCK
+    "AethirApp/checker-client",          # ATH
+    "mirrorworld-universe/hypergrid-grid", # SONIC (Sonic SVM)
+    "ethereumpow/go-ethereum",           # ETHW
+    "bitcoin-sv/bitcoin-sv",             # BSV
+    "terra-money/core",                  # LUNA2
+    "DODOEX/contractV2",                 # DODOX
+    "mocaverse/MocaToken",               # MOCA
+    # 高频开发框架库（已纳入下方 STRICT_WHITELIST_REPOS，只推送正式发版/大改动）
+    "kyegomez/swarms",                   # SWARMS
+    "0xPlaygrounds/rig"                  # ARC
+]
+
+STRICT_WHITELIST_REPOS = {
+    "kyegomez/swarms",
+    "0xPlaygrounds/rig"
+}
+
+BOT_RE = re.compile(r"(dependabot|renovate|github-actions|mergify)\[bot\]|^dependabot$|^renovate$", re.I)
+WHITE_RE = re.compile(
+    r"(release|mainnet|hardfork|hard-fork|hard fork|activation|upgrade|epoch|protocol[ _-]?version|"
+    r"emission|tokenomics|fee|fee[ _-]?switch|burn|buyback|inflation|halving|airdrop|vault|oracle|"
+    r"staking|reward|slash|governance|compliance|freeze|mint|"
+    r"(^|[^a-z0-9])(eip|sip|cip|nep|bip|simd)-[0-9]+)",
+    re.I
+)
+BLACK_RE = re.compile(
+    r"^(docs?|tests?|ci|build|style|lint|refactor|snapshot|natspec|typo|"
+    r"chore\((deps|ci|infra)\)|fix\((rpc|test|prune|provider)\))([(:!]|$)",
+    re.I
+)
+SQUASH_PR_RE = re.compile(r"\(#\d+\)$")
+
+
+def to_bj_time(iso_str):
+    if not iso_str:
+        return ""
+    try:
+        dt = datetime.fromisoformat(iso_str.replace("Z", "+00:00"))
+        return dt.astimezone(timezone(timedelta(hours=8))).strftime("%Y-%m-%d %H:%M:%S")
+    except Exception:
+        return iso_str
+
+
+def should_keep(repo, author, login, title):
+    if BOT_RE.search(f"{author} {login}"):
+        return False
+    if repo in STRICT_WHITELIST_REPOS:
+        return bool(WHITE_RE.search(title))
+    if WHITE_RE.search(title):
+        return True
+    if BLACK_RE.search(title):
+        return False
+    return True
+
+
+def http_json(url, headers=None, payload=None, timeout=30):
+    data = json.dumps(payload).encode("utf-8") if payload is not None else None
+    req = urllib.request.Request(url, data=data, headers=headers or {})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.loads(r.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        err_body = ""
+        try:
+            err_body = e.read().decode("utf-8", errors="ignore")[:200].replace("\n", " ")
+        except Exception:
+            pass
+        raise RuntimeError(f"HTTP Error {e.code}: {e.reason} | {err_body}")
+
+
+def gh_get(repo, path):
+    url = "https://api." + "github.com" + f"/repos/{repo}/{path}"
+    h = {"Accept": "application/vnd.github+json", "User-Agent": "RawMonitor"}
+    if GH_TOKEN:
+        h["Authorization"] = f"Bearer {GH_TOKEN}"
+    try:
+        return http_json(url, h, timeout=20)
+    except Exception as e:
+        print(f"    ⚠️ GitHub API 请求失败 [{repo}/{path}]: {e}")
+        return None
+
+
+def throttle_sleep(repo_events):
+    if repo_events > 3:
+        print(f"    🛡️ 单仓库连续推送第 {repo_events} 条，触发防刷屏平滑冷却 (4.0秒)...")
+        time.sleep(4.0)
+    else:
+        time.sleep(2.0)
+
+
+def send_tg(text):
+    if not TG_BOT_TOKEN or not TG_CHAT_ID:
+        return
+    u = "https://" + "api.telegram.org" + f"/bot{TG_BOT_TOKEN}/sendMessage"
+    for attempt in range(3):
+        try:
+            http_json(u, {"Content-Type": "application/json"}, {
+                "chat_id": TG_CHAT_ID,
+                "parse_mode": "HTML",
+                "text": text[:4096],
+                "disable_web_page_preview": True
+            })
+            print(f"    📨 TG 纯代码推送成功 -> {TG_CHAT_ID}")
+            time.sleep(1)
+            break
+        except Exception as e:
+            print(f"    ⚠️ TG 发送失败 (第 {attempt + 1}/3 次): {e}")
+            time.sleep(3)
+
+
+def read_f(p):
+    return open(p, "r", encoding="utf-8").read().strip() if os.path.exists(p) else ""
+
+
+def write_f(p, v):
+    with open(p, "w", encoding="utf-8") as f:
+        f.write(v)
+
+
+def read_json_set(p):
+    if not os.path.exists(p):
+        return None
+    try:
+        with open(p, "r", encoding="utf-8") as f:
+            return set(json.load(f))
+    except Exception:
+        return set()
+
+
+def write_json_set(p, s):
+    with open(p, "w", encoding="utf-8") as f:
+        json.dump(sorted(list(s))[-300:], f)
+
+
+def main():
+    start_time = time.time()
+    os.makedirs(CACHE_DIR, exist_ok=True)
+    total_repos = len(RAW_REPOS)
+    sent = 0
+    active_repos = []
+
+    print(f"🚀 开始纯代码巡检（无 AI 模式），共 {total_repos} 个补充仓库\n" + "=" * 50)
+
+    for idx, repo in enumerate(RAW_REPOS, 1):
+        if time.time() - start_time > MAX_RUN_SECONDS:
+            print(f"\n⏰ 运行已达 {MAX_RUN_SECONDS // 60} 分钟安全上限，主动退出保存缓存。")
+            break
+
+        print(f"[{idx}/{total_repos}] 检查 {repo} ...")
+        repo_events = 0
+        key = repo.replace("/", "_")
+
+        # 1. 检查已合并 PR
+        pr_cache_file = os.path.join(CACHE_DIR, f"{key}_prs.json")
+        seen_prs = read_json_set(pr_cache_file)
+        is_first_pr_run = seen_prs is None
+        if seen_prs is None:
+            seen_prs = set()
+
+        merged_shas = set()
+        pulls = gh_get(repo, "pulls?state=closed&sort=updated&direction=desc&per_page=15")
+        if isinstance(pulls, list) and pulls:
+            new_merged_prs = []
+            for pr in pulls:
+                merged_at = pr.get("merged_at")
+                if not merged_at:
+                    continue
+                pr_num = pr.get("number")
+                base_info = pr.get("base") or {}
+                target_branch = base_info.get("ref", "")
+                default_branch = (base_info.get("repo") or {}).get("default_branch", "")
+                if default_branch and target_branch != default_branch:
+                    continue
+                m_sha = pr.get("merge_commit_sha")
+                if m_sha:
+                    merged_shas.add(m_sha)
+                if is_first_pr_run:
+                    seen_prs.add(pr_num)
+                elif pr_num not in seen_prs:
+                    seen_prs.add(pr_num)
+                    new_merged_prs.append(pr)
+
+            write_json_set(pr_cache_file, seen_prs)
+            if is_first_pr_run:
+                print(f"    🆕 首次运行，已建立 PR 历史基线 ({len(seen_prs)} 条)")
+
+            for pr in reversed(new_merged_prs):
+                title = pr.get("title") or ""
+                user_obj = pr.get("user") or {}
+                login = user_obj.get("login", "")
+                pr_num = pr.get("number")
+                if not should_keep(repo, login, login, title):
+                    print(f"    ⏭️ 过滤低价值 PR #{pr_num}: {title[:60]}")
+                    continue
+                print(f"    ✨ 发现新合并 PR #{pr_num}: {title[:60]}")
+                bj_time = to_bj_time(pr.get("merged_at", ""))
+                body_raw = pr.get("body") or "无详细说明"
+                full_msg = f"Merge PR #{pr_num}: {title}\n\n{body_raw}"
+                safe_msg = full_msg[:2500] + ("...(内容过长已截断)" if len(full_msg) > 2500 else "")
+                raw_text = (
+                    f"📡 <b>[扩展监控] 仓库:</b> {repo}\n"
+                    f"👤 <b>合并作者:</b> {html.escape(login)}\n"
+                    f"⏰ <b>合并时间(北京):</b> {bj_time}\n"
+                    f"🔗 <b>详情:</b> <a href=\"{pr.get('html_url', '')}\">查看 PR (#{pr_num})</a>\n\n"
+                    f"📝 <b>变动内容:</b>\n{html.escape(safe_msg)}"
+                )
+                send_tg(raw_text)
+                sent += 1
+                repo_events += 1
+                throttle_sleep(repo_events)
+
+        # 2. 检查直接推送 Commits
+        commits = gh_get(repo, "commits?per_page=10")
+        if isinstance(commits, list) and commits:
+            top = commits[0]["sha"]
+            cf = os.path.join(CACHE_DIR, key)
+            last = read_f(cf)
+            if top != last:
+                write_f(cf, top)
+                if not last:
+                    print(f"    🆕 首次运行，已建立 Commit 基线 ({top[:7]})")
+                items = []
+                for c in commits:
+                    if c["sha"] == last:
+                        break
+                    items.append(c)
+                    if not last:
+                        break
+                for c in reversed(items):
+                    c_sha = c["sha"]
+                    if c_sha in merged_shas:
+                        continue
+                    msg = c["commit"]["message"]
+                    title = msg.splitlines()[0] if msg else ""
+                    if len(c.get("parents", [])) >= 2 or bool(SQUASH_PR_RE.search(title.strip())):
+                        continue
+                    author = c["commit"]["author"]["name"]
+                    login = (c.get("author") or {}).get("login", "")
+                    if not should_keep(repo, author, login, title):
+                        print(f"    ⏭️ 过滤低价值 Commit ({c_sha[:7]}): {title[:60]}")
+                        continue
+                    print(f"    ✨ 发现直接推送 Commit ({c_sha[:7]}): {title[:60]}")
+                    bj_time = to_bj_time(c["commit"]["committer"]["date"])
+                    safe_msg = msg[:2500] + ("...(内容过长已截断)" if len(msg) > 2500 else "")
+                    raw_text = (
+                        f"📡 <b>[扩展监控] 仓库:</b> {repo}\n"
+                        f"👤 <b>直接推送者:</b> {html.escape(author)}\n"
+                        f"⏰ <b>推送时间(北京):</b> {bj_time}\n"
+                        f"🔗 <b>详情:</b> <a href=\"{c['html_url']}\">查看 Commit ({c_sha[:7]})</a>\n\n"
+                        f"📝 <b>变动内容:</b>\n{html.escape(safe_msg)}"
+                    )
+                    send_tg(raw_text)
+                    sent += 1
+                    repo_events += 1
+                    throttle_sleep(repo_events)
+
+        # 3. 检查正式 Releases 发版
+        rels = gh_get(repo, "releases?per_page=5")
+        if isinstance(rels, list):
+            valid = [x for x in rels if not x.get("draft")]
+            if valid and valid[0].get("tag_name"):
+                rel = valid[0]
+                tag_name = rel["tag_name"]
+                rf = os.path.join(CACHE_DIR, f"{key}_release")
+                last_tag = read_f(rf)
+                if tag_name != last_tag:
+                    write_f(rf, tag_name)
+                    print(f"    🚀 发现新版本发布: {tag_name} (旧版本: {last_tag or '无'})")
+                    rel_name = rel.get("name") or ""
+                    bj_pub = to_bj_time(rel.get("published_at", ""))
+                    raw_body = rel.get("body") or "无发布说明"
+                    safe_body = raw_body[:1800] + ("...(发布说明过长已截断)" if len(raw_body) > 1800 else "")
+                    rel_type = "预发布版 (Pre-release)" if rel.get("prerelease") else "正式版 (Mainnet/Stable)"
+                    raw_text = (
+                        f"🚀🚨【扩展监控 / 版本发布警报】\n\n"
+                        f"📦 <b>仓库:</b> {repo}\n"
+                        f"🏷️ <b>版本号:</b> {html.escape(tag_name)} ({rel_type})\n"
+                        f"📌 <b>版本标题:</b> {html.escape(rel_name)}\n"
+                        f"⏰ <b>发布时间(北京):</b> {bj_pub}\n"
+                        f"🔗 <b>发版详情:</b> <a href=\"{rel['html_url']}\">前往 GitHub Release</a>\n\n"
+                        f"📋 <b>更新日志摘要:</b>\n{html.escape(safe_body)}"
+                    )
+                    send_tg(raw_text)
+                    sent += 1
+                    repo_events += 1
+                    throttle_sleep(repo_events)
+
+        if repo_events > 0:
+            active_repos.append(f"{repo} ({repo_events}条)")
+        else:
+            print("    - 无新增动态")
+
+    elapsed = int(time.time() - start_time)
+    print("=" * 50)
+    print(f"🏁 扩展巡检完成！耗时 {elapsed} 秒，共推送 {sent} 条动态。")
+    if active_repos:
+        print(f"📌 有更新的仓库 ({len(active_repos)} 个): {', '.join(active_repos)}")
+    else:
+        print("📌 本轮所有扩展仓库均无新增动态。")
+
+    if sent == 0 and EVENT_NAME == "workflow_dispatch":
+        send_tg(f"✅ 扩展纯代码监控手动测试成功！{total_repos} 个仓库基线已就绪，当前暂无新增动态。")
+
+
+if __name__ == "__main__":
+    main()
