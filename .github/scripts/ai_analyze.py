@@ -43,11 +43,14 @@ CLASS_B_REPOS = [
     "ondoprotocol/rwa-contracts", "curvefi/curve-dao-contracts", "compound-finance/comet", "aave/aave-v3-origin",
     "kaspanet/rusty-kaspa", "zeta-chain/node", "akash-network/node", "Instadapp/fluid-contracts-public",
     "drift-labs/protocol-v2", "MystenLabs/deepbookv3", "OrderlyNetwork/contract-evm", "AztecProtocol/aztec-packages",
-    "Irys-xyz/irys", "subsquid/subsquid-network-contracts"
+    "Irys-xyz/irys", "subsquid/subsquid-network-contracts",
+    "safe-fndn/safe-smart-account", "clanker-devco/v4-contracts", "ourzora/zora-protocol", "soonlabs/agave",
+    "mind-network/mind-sap-contracts", "mind-network/mind-restaking-contracts", "b2network/b2-zkevm-node"
 ]
 
 STRICT_WHITELIST_REPOS = {
-    "AztecProtocol/aztec-packages"
+    "AztecProtocol/aztec-packages",
+    "ourzora/zora-protocol"
 }
 
 BOT_RE = re.compile(r"(dependabot|renovate|github-actions|mergify)\[bot\]|^dependabot$|^renovate$", re.I)
