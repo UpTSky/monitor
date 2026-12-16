@@ -15,12 +15,7 @@ EVENT_NAME = os.environ.get("GITHUB_EVENT_NAME", "")
 CACHE_DIR = ".commit_cache_raw"
 MAX_RUN_SECONDS = 30 * 60
 
-# 13 个剩余有真实公开 GitHub 仓库的代币（零 AI 推理，仅纯代码动态推送）
 RAW_REPOS = [
-    # 新核实通过的 PayFi 与 AI 接口库
-    "00labs/huma-contracts",             # H (Huma Finance)
-    "veniceai/api-docs",                 # VVV (Venice AI)
-    # 此前核实的 AI / DePIN / 验证节点与边缘生态库
     "carv-protocol/verifier",            # CARV
     "FLock-io/FLock-validator",          # FLOCK
     "AethirApp/checker-client",          # ATH
@@ -29,10 +24,8 @@ RAW_REPOS = [
     "bitcoin-sv/bitcoin-sv",             # BSV
     "terra-money/core",                  # LUNA2
     "DODOEX/contractV2",                 # DODOX
-    "mocaverse/MocaToken",               # MOCA
-    # 高频开发框架库（已纳入下方 STRICT_WHITELIST_REPOS，只推送正式发版/大改动）
-    "kyegomez/swarms",                   # SWARMS
-    "0xPlaygrounds/rig"                  # ARC
+    "kyegomez/swarms",                   # SWARMS (严格白名单)
+    "0xPlaygrounds/rig"                  # ARC (严格白名单)
 ]
 
 STRICT_WHITELIST_REPOS = {
@@ -175,7 +168,6 @@ def main():
         repo_events = 0
         key = repo.replace("/", "_")
 
-        # 1. 检查已合并 PR
         pr_cache_file = os.path.join(CACHE_DIR, f"{key}_prs.json")
         seen_prs = read_json_set(pr_cache_file)
         is_first_pr_run = seen_prs is None
@@ -234,7 +226,6 @@ def main():
                 repo_events += 1
                 throttle_sleep(repo_events)
 
-        # 2. 检查直接推送 Commits
         commits = gh_get(repo, "commits?per_page=10")
         if isinstance(commits, list) and commits:
             top = commits[0]["sha"]
@@ -279,7 +270,6 @@ def main():
                     repo_events += 1
                     throttle_sleep(repo_events)
 
-        # 3. 检查正式 Releases 发版
         rels = gh_get(repo, "releases?per_page=5")
         if isinstance(rels, list):
             valid = [x for x in rels if not x.get("draft")]
