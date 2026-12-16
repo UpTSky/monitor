@@ -15,7 +15,7 @@ TG_CHAT_ID_2 = os.environ.get("TG_CHAT_ID_2", "")
 EVENT_NAME = os.environ.get("GITHUB_EVENT_NAME", "")
 
 CACHE_DIR = ".commit_cache"
-MAX_RUN_SECONDS = 40 * 60
+MAX_RUN_SECONDS = 45 * 60
 
 CLASS_A_REPOS = [
     "starknet-io/SNIPs", "sui-foundation/sips", "ArbitrumFoundation/governance", "ZKsync-Association/zk-governance",
@@ -38,7 +38,9 @@ CLASS_B_REPOS = [
     "hyperlane-xyz/hyperlane-monorepo", "jito-foundation/jito-solana", "sigp/lighthouse", "matter-labs/era-contracts",
     "celestiaorg/celestia-app", "Uniswap/v4-core", "Uniswap/governance", "hyperliquid-dex/node",
     "pendle-finance/pendle-core-v2-public", "sky-ecosystem/dss", "smartcontractkit/chainlink", "lidofinance/core",
-    "wormhole-foundation/wormhole", "ethena-labs/ethena-minting-client"
+    "wormhole-foundation/wormhole", "ethena-labs/ethena-minting-client",
+    "FraxFinance/fraxtal-contracts", "FraxFinance/fraxtal-node", "FraxFinance/frax-solidity",
+    "ondoprotocol/rwa-contracts", "curvefi/curve-dao-contracts", "compound-finance/comet", "aave/aave-v3-origin"
 ]
 
 BOT_RE = re.compile(r"(dependabot|renovate|github-actions|mergify)\[bot\]|^dependabot$|^renovate$", re.I)
