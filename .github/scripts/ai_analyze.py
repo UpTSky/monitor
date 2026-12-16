@@ -40,17 +40,29 @@ CLASS_B_REPOS = [
     "pendle-finance/pendle-core-v2-public", "sky-ecosystem/dss", "smartcontractkit/chainlink", "lidofinance/core",
     "wormhole-foundation/wormhole", "ethena-labs/ethena-minting-client",
     "FraxFinance/fraxtal-contracts", "FraxFinance/fraxtal-node", "FraxFinance/frax-solidity",
-    "ondoprotocol/rwa-contracts", "curvefi/curve-dao-contracts", "compound-finance/comet", "aave/aave-v3-origin"
+    "ondoprotocol/rwa-contracts", "curvefi/curve-dao-contracts", "compound-finance/comet", "aave/aave-v3-origin",
+    "kaspanet/rusty-kaspa", "zeta-chain/node", "akash-network/node", "Instadapp/fluid-contracts-public",
+    "drift-labs/protocol-v2", "MystenLabs/deepbookv3", "OrderlyNetwork/contract-evm", "AztecProtocol/aztec-packages",
+    "Irys-xyz/irys", "subsquid/squid-network-contracts"
 ]
+
+STRICT_WHITELIST_REPOS = {
+    "AztecProtocol/aztec-packages"
+}
 
 BOT_RE = re.compile(r"(dependabot|renovate|github-actions|mergify)\[bot\]|^dependabot$|^renovate$", re.I)
 WHITE_RE = re.compile(
     r"(release|mainnet|hardfork|hard-fork|hard fork|activation|upgrade|epoch|protocol[ _-]?version|"
     r"emission|tokenomics|fee|fee[ _-]?switch|burn|buyback|inflation|halving|airdrop|vault|oracle|"
-    r"staking|reward|slash|governance|compliance|freeze|(^|[^a-z0-9])(eip|sip|cip|nep|bip|simd)-[0-9]+)",
+    r"staking|reward|slash|governance|compliance|freeze|umbrella|frxusd|mint|l1-contracts|sequencer|"
+    r"(^|[^a-z0-9])(eip|sip|cip|nep|bip|simd)-[0-9]+)",
     re.I
 )
-BLACK_RE = re.compile(r"^(docs?|tests?|ci|build|style|lint|refactor|chore\((deps|ci|infra)\)|fix\((rpc|test|prune|provider)\))([(:!]|$)", re.I)
+BLACK_RE = re.compile(
+    r"^(docs?|tests?|ci|build|style|lint|refactor|snapshot|natspec|typo|"
+    r"chore\((deps|ci|infra)\)|fix\((rpc|test|prune|provider)\))([(:!]|$)",
+    re.I
+)
 SQUASH_PR_RE = re.compile(r"\(#\d+\)$")
 
 
@@ -64,11 +76,13 @@ def to_bj_time(iso_str):
         return iso_str
 
 
-def should_keep(rclass, author, login, title):
+def should_keep(repo, rclass, author, login, title):
     if rclass == "A":
         return True
     if BOT_RE.search(f"{author} {login}"):
         return False
+    if repo in STRICT_WHITELIST_REPOS:
+        return bool(WHITE_RE.search(title))
     if WHITE_RE.search(title):
         return True
     if BLACK_RE.search(title):
@@ -277,7 +291,7 @@ def main():
                 user_obj = pr.get("user") or {}
                 login = user_obj.get("login", "")
                 pr_num = pr.get("number")
-                if not should_keep(rclass, login, login, title):
+                if not should_keep(repo, rclass, login, login, title):
                     print(f"    ⏭️ 过滤低价值 PR #{pr_num}: {title[:60]}")
                     continue
                 print(f"    ✨ 发现新合并 PR #{pr_num}: {title[:60]}")
@@ -325,7 +339,7 @@ def main():
                         continue
                     author = c["commit"]["author"]["name"]
                     login = (c.get("author") or {}).get("login", "")
-                    if not should_keep(rclass, author, login, title):
+                    if not should_keep(repo, rclass, author, login, title):
                         print(f"    ⏭️ 过滤低价值 Commit ({c_sha[:7]}): {title[:60]}")
                         continue
                     print(f"    ✨ 发现直接推送 Commit ({c_sha[:7]}): {title[:60]}")
