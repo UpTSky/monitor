@@ -43,7 +43,7 @@ CLASS_B_REPOS = [
     "ondoprotocol/rwa-contracts", "curvefi/curve-dao-contracts", "compound-finance/comet", "aave/aave-v3-origin",
     "kaspanet/rusty-kaspa", "zeta-chain/node", "akash-network/node", "Instadapp/fluid-contracts-public",
     "drift-labs/protocol-v2", "MystenLabs/deepbookv3", "OrderlyNetwork/contract-evm", "AztecProtocol/aztec-packages",
-    "Irys-xyz/irys", "subsquid/squid-network-contracts"
+    "Irys-xyz/irys", "subsquid/subsquid-network-contracts"
 ]
 
 STRICT_WHITELIST_REPOS = {
@@ -127,22 +127,23 @@ def ask_gemini(repo, rclass, kind, title, body):
     )
     base = "https://generativelanguage." + "google" + "apis" + "." + "com/v1beta"
     models = [
-        "gemini-3.5-flash-lite",
-        "gemini-3.1-flash-lite",
+        "gemini-4-hydrogen",
         "gemini-3.8-flash",
         "gemini-3.6-flash",
         "gemini-3-flash",
-        "gemini-4-hydrogen",
+        "gemini-3.5-flash-lite",
+        "gemini-3.1-flash-lite",
         "gemini-2.5-flash-lite",
         "gemma-4-31b-it",
         "gemma-4-31b",
         "gemma-4-26b-it",
         "gemma-4-26b"
     ]
+    no_thinking_budget_models = {"gemini-3.5-flash-lite", "gemini-3.6-flash"}
     for m in models:
         u = f"{base}/models/{m}:generateContent?key={GEMINI_API_KEY}"
         gen_cfg = {"maxOutputTokens": 800}
-        if not m.startswith("gemma-"):
+        if not m.startswith("gemma-") and m not in no_thinking_budget_models:
             gen_cfg["thinkingConfig"] = {"thinkingBudget": 0}
         body_obj = {
             "contents": [{"parts": [{"text": prompt}]}],
