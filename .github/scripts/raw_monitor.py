@@ -16,21 +16,24 @@ CACHE_DIR = ".commit_cache_raw"
 MAX_RUN_SECONDS = 30 * 60
 
 RAW_REPOS = [
-    "carv-protocol/verifier",            # CARV
-    "FLock-io/FLock-validator",          # FLOCK
-    "AethirApp/checker-client",          # ATH
+    "carv-protocol/verifier",              # CARV
+    "FLock-io/FLock-validator",            # FLOCK
+    "AethirApp/checker-client",            # ATH
     "mirrorworld-universe/hypergrid-grid", # SONIC (Sonic SVM)
-    "ethereumpow/go-ethereum",           # ETHW
-    "bitcoin-sv/bitcoin-sv",             # BSV
-    "terra-money/core",                  # LUNA2
-    "DODOEX/contractV2",                 # DODOX
-    "kyegomez/swarms",                   # SWARMS (严格白名单)
-    "0xPlaygrounds/rig"                  # ARC (严格白名单)
+    "ethereumpow/go-ethereum",             # ETHW
+    "bitcoin-sv/bitcoin-sv",               # BSV
+    "terra-money/core",                    # LUNA2
+    "DODOEX/contractV2",                   # DODOX
+    "bitlayer-org/bitlayer-l2",            # BTR (Bitlayer)
+    "kyegomez/swarms",                     # SWARMS (严格白名单)
+    "0xPlaygrounds/rig",                   # ARC (严格白名单)
+    "litentry/heima"                       # HEI / 原 LIT (严格白名单)
 ]
 
 STRICT_WHITELIST_REPOS = {
     "kyegomez/swarms",
-    "0xPlaygrounds/rig"
+    "0xPlaygrounds/rig",
+    "litentry/heima"
 }
 
 BOT_RE = re.compile(r"(dependabot|renovate|github-actions|mergify)\[bot\]|^dependabot$|^renovate$", re.I)
@@ -42,7 +45,7 @@ WHITE_RE = re.compile(
     re.I
 )
 BLACK_RE = re.compile(
-    r"^(docs?|tests?|ci|build|style|lint|refactor|snapshot|natspec|typo|"
+    r"^(docs?|tests?|ci|build|style|lint|refactor|snapshot|natspec|typo|fuzz|log|"
     r"chore\((deps|ci|infra)\)|fix\((rpc|test|prune|provider)\))([(:!]|$)",
     re.I
 )
