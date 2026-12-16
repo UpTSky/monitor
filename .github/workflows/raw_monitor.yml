@@ -27,7 +27,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TG_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TG_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TG_CHAT_ID: ${{ secrets.TELEGRAM_ANALYSIS_CHAT_ID }}
         run: python3 -u .github/scripts/raw_monitor.py
 
       - name: Force Save Commit Cache
