@@ -1,0 +1,40 @@
+name: Extended Token GitHub Monitor (Raw Push Only)
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '15,45 * * * *'
+
+concurrency:
+  group: raw-monitor-lock
+  cancel-in-progress: false
+
+jobs:
+  raw-monitor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Restore Commit Cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .commit_cache_raw
+          key: commit-cache-raw-repos-${{ github.run_id }}
+          restore-keys: |
+            commit-cache-raw-repos-
+
+      - name: Run Raw Monitor Script
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TG_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TG_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python3 -u .github/scripts/raw_monitor.py
+
+      - name: Force Save Commit Cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: .commit_cache_raw
+          key: commit-cache-raw-repos-${{ github.run_id }}
