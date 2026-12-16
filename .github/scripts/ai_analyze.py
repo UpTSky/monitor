@@ -62,7 +62,7 @@ WHITE_RE = re.compile(
     re.I
 )
 BLACK_RE = re.compile(
-    r"^(docs?|tests?|ci|build|style|lint|refactor|snapshot|natspec|typo|"
+    r"^(docs?|tests?|ci|build|style|lint|refactor|snapshot|natspec|typo|fuzz|log|"
     r"chore\((deps|ci|infra)\)|fix\((rpc|test|prune|provider)\))([(:!]|$)",
     re.I
 )
@@ -130,22 +130,22 @@ def ask_gemini(repo, rclass, kind, title, body):
     )
     base = "https://generativelanguage." + "google" + "apis" + "." + "com/v1beta"
     models = [
-        "gemini-4-hydrogen",
-        "gemini-3.8-flash",
         "gemini-3.6-flash",
-        "gemini-3-flash",
         "gemini-3.5-flash-lite",
         "gemini-3.1-flash-lite",
+        "gemini-3-flash",
         "gemini-2.5-flash-lite",
         "gemma-4-31b-it",
         "gemma-4-31b",
         "gemma-4-26b-it",
-        "gemma-4-26b"
+        "gemma-4-26b",
+        "gemini-4-hydrogen",
+        "gemini-3.8-flash"
     ]
     no_thinking_budget_models = {"gemini-3.5-flash-lite", "gemini-3.6-flash"}
     for m in models:
         u = f"{base}/models/{m}:generateContent?key={GEMINI_API_KEY}"
-        gen_cfg = {"maxOutputTokens": 800}
+        gen_cfg = {"maxOutputTokens": 4096}
         if not m.startswith("gemma-") and m not in no_thinking_budget_models:
             gen_cfg["thinkingConfig"] = {"thinkingBudget": 0}
         body_obj = {
@@ -155,7 +155,11 @@ def ask_gemini(repo, rclass, kind, title, body):
         for attempt in range(2):
             try:
                 res = http_json(u, {"Content-Type": "application/json"}, body_obj, timeout=45)
-                ans = res["candidates"][0]["content"]["parts"][0]["text"].strip()
+                parts = res["candidates"][0]["content"].get("parts", [])
+                final_texts = [p.get("text", "") for p in parts if not p.get("thought") and p.get("text")]
+                ans = "".join(final_texts).strip()
+                if not ans:
+                    raise RuntimeError("返回正文为空（仅包含思考过程或无有效文本）")
                 print(f"    🤖 AI 分析成功 (使用模型: {m})")
                 return ans
             except Exception as e:
