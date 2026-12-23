@@ -58,12 +58,12 @@ WHITE_RE = re.compile(
     r"(release|mainnet|hardfork|hard-fork|hard fork|activation|upgrade|epoch|protocol[ _-]?version|"
     r"emission|tokenomics|fee|fee[ _-]?switch|burn|buyback|inflation|halving|airdrop|vault|oracle|"
     r"staking|reward|slash|governance|compliance|freeze|umbrella|frxusd|mint|l1-contracts|sequencer|"
-    r"(^|[^a-z0-9])(eip|sip|cip|nep|bip|simd)-[0-9]+)",
+    r"(^|[^a-z0-9])(eip|sip|cip|nep|bip|simd|adr)[ -]?[0-9]+)",
     re.I
 )
 BLACK_RE = re.compile(
     r"^(docs?|tests?|ci|build|style|lint|refactor|snapshot|natspec|typo|fuzz|log|"
-    r"chore\((deps|ci|infra)\)|fix\((rpc|test|prune|provider)\))([(:!]|$)",
+    r"chore\((deps|ci|infra)\)|fix\((rpc|test|prune|provider)\))([(:]|$)",
     re.I
 )
 SQUASH_PR_RE = re.compile(r"\(#\d+\)$")
