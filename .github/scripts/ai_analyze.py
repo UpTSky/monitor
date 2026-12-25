@@ -54,18 +54,31 @@ STRICT_WHITELIST_REPOS = {
 }
 
 BOT_RE = re.compile(r"(dependabot|renovate|github-actions|mergify)\[bot\]|^dependabot$|^renovate$", re.I)
+
+HARD_NOISE_RE = re.compile(
+    r"(^(ci|lint|style|typo|log|snapshot|natspec|chore)(\([^)]+\))?:|"
+    r"^fix\((rpc|prune|provider|updating-changelog|ci)\):|"
+    r"(buildkite|influxdb|smoke tests?|compiler cache|pin every action|published wheels?|scheduled nightly tag))",
+    re.I
+)
+
 WHITE_RE = re.compile(
-    r"(release|mainnet|hardfork|hard-fork|hard fork|activation|upgrade|epoch|protocol[ _-]?version|"
+    r"(release|mainnet|hardfork|hard-fork|hard fork|fork|activation|upgrade|epoch|protocol[ _-]?version|"
     r"emission|tokenomics|fee|fee[ _-]?switch|burn|buyback|inflation|halving|airdrop|vault|oracle|"
     r"staking|reward|slash|governance|compliance|freeze|umbrella|frxusd|mint|l1-contracts|sequencer|"
-    r"(^|[^a-z0-9])(eip|sip|cip|nep|bip|simd|adr)[ -]?[0-9]+)",
+    r"derivation|consensus|state[-_ ]?sync|mempool|post[-_ ]?quantum|ml[-_ ]?dsa|hyperlane|ibc|"
+    r"(^|[^a-z0-9])(eip|sip|cip|nep|bip|simd|adr|erc|brc)[ -]?[0-9]+|"
+    r"(^|[^a-z0-9])(nu[0-9]+|eth/[0-9]+|pre-v[0-9]+))",
     re.I
 )
+
 BLACK_RE = re.compile(
-    r"^(docs?|tests?|ci|build|style|lint|refactor|snapshot|natspec|typo|fuzz|log|"
-    r"chore\((deps|ci|infra)\)|fix\((rpc|test|prune|provider)\))([(:]|$)",
+    r"^(docs?|tests?|fuzz|build|refactor|fix\(test\))([(:]|$)",
     re.I
 )
+
+BREAKING_RE = re.compile(r"^[a-z0-9_-]+(\([^)]+\))?!:", re.I)
+STRICT_FEAT_RE = re.compile(r"^(\[feat\]|feat(\([^)]+\))?!?:)", re.I)
 SQUASH_PR_RE = re.compile(r"\(#\d+\)$")
 
 
@@ -84,9 +97,13 @@ def should_keep(repo, rclass, author, login, title):
         return True
     if BOT_RE.search(f"{author} {login}"):
         return False
-    if repo in STRICT_WHITELIST_REPOS:
-        return bool(WHITE_RE.search(title))
+    if HARD_NOISE_RE.search(title):
+        return False
     if WHITE_RE.search(title):
+        return True
+    if repo in STRICT_WHITELIST_REPOS:
+        return bool(BREAKING_RE.search(title) or STRICT_FEAT_RE.search(title))
+    if BREAKING_RE.search(title):
         return True
     if BLACK_RE.search(title):
         return False
