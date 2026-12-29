@@ -56,24 +56,35 @@ STRICT_WHITELIST_REPOS = {
 BOT_RE = re.compile(r"(dependabot|renovate|github-actions|mergify)\[bot\]|^dependabot$|^renovate$", re.I)
 
 HARD_NOISE_RE = re.compile(
-    r"(^(ci|lint|style|typo|log|snapshot|natspec|chore)(\([^)]+\))?:|"
-    r"^fix\((rpc|prune|provider|updating-changelog|ci)\):|"
-    r"(buildkite|influxdb|smoke tests?|compiler cache|pin every action|published wheels?|scheduled nightly tag))",
+    r"(^(ci|lint|style|typo|log|snapshot|natspec)(\([^)]+\))?:|"
+    r"^(rpc|jsonrpc|cli|tui|gui)[/:]|"
+    r"^fix\((rpc|cli|prune|provider|updating-changelog|ci)\):|"
+    r"(bridge-ui|buildkite|influxdb|smoke tests?|compiler cache|pin every action|published wheels?|scheduled nightly tag))",
     re.I
 )
 
+CHORE_NOISE_RE = re.compile(r"^chore(\([^)]+\))?:", re.I)
+
 WHITE_RE = re.compile(
-    r"(release|mainnet|hardfork|hard-fork|hard fork|fork|activation|upgrade|epoch|protocol[ _-]?version|"
+    r"(\breleases?\b|mainnet|hardfork|hard-fork|hard fork|fork|activation|upgrade|epoch|protocol[ _-]?version|"
     r"emission|tokenomics|fee|fee[ _-]?switch|burn|buyback|inflation|halving|airdrop|vault|oracle|"
     r"staking|reward|slash|governance|compliance|freeze|umbrella|frxusd|mint|l1-contracts|sequencer|"
     r"derivation|consensus|state[-_ ]?sync|mempool|post[-_ ]?quantum|ml[-_ ]?dsa|hyperlane|ibc|"
+    r"embed\s+v[0-9]+\.[0-9]+|"
     r"(^|[^a-z0-9])(eip|sip|cip|nep|bip|simd|adr|erc|brc)[ -]?[0-9]+|"
     r"(^|[^a-z0-9])(nu[0-9]+|eth/[0-9]+|pre-v[0-9]+))",
     re.I
 )
 
+TEST_PREFIX_RE = re.compile(r"^tests?(\([^)]+\))?:", re.I)
+TEST_WHITE_RE = re.compile(
+    r"((^|[^a-z0-9])(eip|sip|cip|nep|bip|simd|adr|erc|brc)[ -]?[0-9]+|"
+    r"(^|[^a-z0-9])(nu[0-9]+|eth/[0-9]+|pre-v[0-9]+)|post[-_ ]?quantum|ml[-_ ]?dsa)",
+    re.I
+)
+
 BLACK_RE = re.compile(
-    r"^(docs?|tests?|fuzz|build|refactor|fix\(test\))([(:]|$)",
+    r"^(docs?|fuzz|build|refactor|fix\(test\))([(:]|$)",
     re.I
 )
 
@@ -99,8 +110,12 @@ def should_keep(repo, rclass, author, login, title):
         return False
     if HARD_NOISE_RE.search(title):
         return False
+    if TEST_PREFIX_RE.search(title):
+        return bool(TEST_WHITE_RE.search(title))
     if WHITE_RE.search(title):
         return True
+    if CHORE_NOISE_RE.search(title):
+        return False
     if repo in STRICT_WHITELIST_REPOS:
         return bool(BREAKING_RE.search(title) or STRICT_FEAT_RE.search(title))
     if BREAKING_RE.search(title):
