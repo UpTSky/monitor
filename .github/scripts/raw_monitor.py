@@ -8,12 +8,14 @@ import urllib.error
 from datetime import datetime, timezone, timedelta
 
 GH_TOKEN = os.environ.get("GH_TOKEN", "")
+GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
 TG_BOT_TOKEN = os.environ.get("TG_BOT_TOKEN", "")
 TG_CHAT_ID = os.environ.get("TG_CHAT_ID", "")
+TG_CHAT_ID_2 = os.environ.get("TG_CHAT_ID_2", "")
 EVENT_NAME = os.environ.get("GITHUB_EVENT_NAME", "")
 
 CACHE_DIR = ".commit_cache_raw"
-MAX_RUN_SECONDS = 30 * 60
+MAX_RUN_SECONDS = 35 * 60
 
 RAW_REPOS = [
     "carv-protocol/verifier",              # CARV
@@ -39,35 +41,38 @@ STRICT_WHITELIST_REPOS = {
 BOT_RE = re.compile(r"(dependabot|renovate|github-actions|mergify)\[bot\]|^dependabot$|^renovate$", re.I)
 
 HARD_NOISE_RE = re.compile(
-    r"(^(ci|lint|style|typo|log|snapshot|natspec)(\([^)]+\))?:|"
-    r"^(rpc|jsonrpc|cli|tui|gui)[/:]|"
+    r"(^(ci|lint|style|typo|log|snapshot|natspec|rpc|jsonrpc|cli|tui|gui)(\([^)]+\))?[/:]|"
     r"^fix\((rpc|cli|prune|provider|updating-changelog|ci)\):|"
-    r"(bridge-ui|buildkite|influxdb|smoke tests?|compiler cache|pin every action|published wheels?|scheduled nightly tag))",
+    r"(buildkite|influxdb|smoke tests?|compiler cache|pin every action|published wheels?|scheduled nightly tag|bridge-ui))",
     re.I
 )
 
 CHORE_NOISE_RE = re.compile(r"^chore(\([^)]+\))?:", re.I)
 
 WHITE_RE = re.compile(
-    r"(\breleases?\b|mainnet|hardfork|hard-fork|hard fork|fork|activation|upgrade|epoch|protocol[ _-]?version|"
+    r"((?<!key\s)\breleases?\b|mainnet|hardfork|hard-fork|hard fork|fork|activation|upgrade|epoch|protocol[ _-]?version|"
     r"emission|tokenomics|fee|fee[ _-]?switch|burn|buyback|inflation|halving|airdrop|vault|oracle|"
-    r"staking|reward|slash|governance|compliance|freeze|mint|"
-    r"derivation|consensus|state[-_ ]?sync|mempool|post[-_ ]?quantum|ml[-_ ]?dsa|hyperlane|ibc|"
-    r"embed\s+v[0-9]+\.[0-9]+|"
+    r"staking|reward|slash|governance|compliance|freeze|umbrella|frxusd|mint|l1-contracts|sequencer|"
+    r"derivation|consensus|state[-_ ]?sync|mempool|post[-_ ]?quantum|ml[-_ ]?dsa|hyperlane|ibc|embed\s+v[0-9]+\.[0-9]+|"
     r"(^|[^a-z0-9])(eip|sip|cip|nep|bip|simd|adr|erc|brc)[ -]?[0-9]+|"
     r"(^|[^a-z0-9])(nu[0-9]+|eth/[0-9]+|pre-v[0-9]+))",
     re.I
 )
 
-TEST_PREFIX_RE = re.compile(r"^tests?(\([^)]+\))?:", re.I)
-TEST_WHITE_RE = re.compile(
+SEARCH_TRIGGER_RE = re.compile(
+    r"(release|mainnet|hardfork|hard-fork|fork|upgrade|emergency|hotfix|security|vulnerab|exploit|hack|"
+    r"recovery|halt|pause|freeze|post[-_ ]?quantum|migration|revert|incident|slash|governance|airdrop)",
+    re.I
+)
+
+TEST_STRICT_WHITE_RE = re.compile(
     r"((^|[^a-z0-9])(eip|sip|cip|nep|bip|simd|adr|erc|brc)[ -]?[0-9]+|"
     r"(^|[^a-z0-9])(nu[0-9]+|eth/[0-9]+|pre-v[0-9]+)|post[-_ ]?quantum|ml[-_ ]?dsa)",
     re.I
 )
 
 BLACK_RE = re.compile(
-    r"^(docs?|fuzz|build|refactor|fix\(test\))([(:]|$)",
+    r"^(docs?|tests?|fuzz|build|refactor|fix\(test\))([(:]|$)",
     re.I
 )
 
@@ -91,22 +96,22 @@ def should_keep(repo, author, login, title):
         return False
     if HARD_NOISE_RE.search(title):
         return False
-    if TEST_PREFIX_RE.search(title):
-        return bool(TEST_WHITE_RE.search(title))
+    if re.match(r"^(tests?|fuzz|fix\(test\))([(:]|$)", title, re.I):
+        if BREAKING_RE.search(title):
+            return True
+        return bool(TEST_STRICT_WHITE_RE.search(title))
     if WHITE_RE.search(title):
         return True
-    if CHORE_NOISE_RE.search(title):
-        return False
     if repo in STRICT_WHITELIST_REPOS:
         return bool(BREAKING_RE.search(title) or STRICT_FEAT_RE.search(title))
     if BREAKING_RE.search(title):
         return True
-    if BLACK_RE.search(title):
+    if CHORE_NOISE_RE.search(title) or BLACK_RE.search(title):
         return False
     return True
 
 
-def http_json(url, headers=None, payload=None, timeout=30):
+def http_json(url, headers=None, payload=None, timeout=45):
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
     req = urllib.request.Request(url, data=data, headers=headers or {})
     try:
@@ -115,7 +120,7 @@ def http_json(url, headers=None, payload=None, timeout=30):
     except urllib.error.HTTPError as e:
         err_body = ""
         try:
-            err_body = e.read().decode("utf-8", errors="ignore")[:200].replace("\n", " ")
+            err_body = e.read().decode("utf-8", errors="ignore")[:250].replace("\n", " ")
         except Exception:
             pass
         raise RuntimeError(f"HTTP Error {e.code}: {e.reason} | {err_body}")
@@ -133,32 +138,141 @@ def gh_get(repo, path):
         return None
 
 
+def get_commit_diff_context(repo, sha, max_chars=900):
+    detail = gh_get(repo, f"commits/{sha}")
+    if not isinstance(detail, dict):
+        return ""
+    files = detail.get("files") or []
+    if not files:
+        return ""
+    snippets = []
+    used = 0
+    for f in files[:6]:
+        fname = f.get("filename", "")
+        status = f.get("status", "")
+        patch = (f.get("patch") or "").strip()
+        if len(patch) > 320:
+            patch = patch[:320] + "..."
+        block = f"[{status}] {fname}\n{patch}" if patch else f"[{status}] {fname}"
+        if used + len(block) > max_chars:
+            break
+        snippets.append(block)
+        used += len(block)
+    return "\n".join(snippets)
+
+
+def ask_gemini(repo, kind, title, body):
+    if not GEMINI_API_KEY:
+        return "未配置 GEMINI_API_KEY"
+    need_search = (
+        kind.startswith("Release")
+        or bool(BREAKING_RE.search(title))
+        or bool(SEARCH_TRIGGER_RE.search(f"{title} {body[:300]}"))
+    )
+    search_hint = "（如检索到近期相关公告或事件背景请结合分析）" if need_search else ""
+    prompt = (
+        f"你是区块链与前沿AI项目技术情报员，用简体中文160字内分三点客观分析（勿用Markdown）{search_hint}：\n"
+        f"仓库：{repo}\n类型：{kind}\n标题：{title}\n详情：{body[:1400]}\n"
+        f"1.核心改动 2.链上/项目影响 3.关注建议"
+    )
+    base = "https://generativelanguage." + "google" + "apis" + "." + "com/v1beta"
+    models = [
+        "gemini-4-hydrogen",
+        "gemini-3.6-flash",
+        "gemini-3.5-flash-lite",
+        "gemini-3.1-flash-lite",
+        "gemini-3-flash",
+        "gemini-2.5-flash-lite",
+        "gemma-4-31b-it",
+        "gemma-4-31b",
+        "gemma-4-26b-it",
+        "gemma-4-26b",
+        "gemini-3.8-flash"
+    ]
+    no_thinking_budget_models = {"gemini-3.5-flash-lite", "gemini-3.6-flash"}
+    for m in models:
+        u = f"{base}/models/{m}:generateContent?key={GEMINI_API_KEY}"
+        gen_cfg = {"maxOutputTokens": 4096}
+        if not m.startswith("gemma-") and m not in no_thinking_budget_models:
+            gen_cfg["thinkingConfig"] = {"thinkingBudget": 0}
+        use_search_now = need_search and not m.startswith("gemma-")
+        for attempt in range(2):
+            body_obj = {
+                "contents": [{"parts": [{"text": prompt}]}],
+                "generationConfig": gen_cfg
+            }
+            if use_search_now:
+                body_obj["tools"] = [{"googleSearch": {}}]
+            try:
+                res = http_json(u, {"Content-Type": "application/json"}, body_obj, timeout=50)
+                parts = res["candidates"][0]["content"].get("parts", [])
+                final_texts = [p.get("text", "") for p in parts if not p.get("thought") and p.get("text")]
+                ans = "".join(final_texts).strip()
+                if not ans:
+                    raise RuntimeError("返回正文为空（仅包含思考过程或无有效文本）")
+                mode_tag = "+联网" if use_search_now else ""
+                print(f"    🤖 AI 分析成功 (使用模型: {m}{mode_tag})")
+                return ans
+            except Exception as e:
+                err_str = str(e)
+                if use_search_now and ("400" in err_str or "googleSearch" in err_str or "Tool" in err_str):
+                    print(f"    🌐 模型 {m} 不支持联网工具，自动降级为离线模式重试...")
+                    use_search_now = False
+                    continue
+                if "429" in err_str:
+                    print(f"    ⏳ 模型 {m} 触发限流(429)，切换下一个模型...")
+                    time.sleep(1.5)
+                    break
+                elif "503" in err_str and attempt == 0:
+                    print(f"    🔄 模型 {m} 瞬时过载(503)，等待 4 秒后重试一次...")
+                    time.sleep(4)
+                    continue
+                elif "404" in err_str or "400" in err_str:
+                    print(f"    🚫 模型 {m} 跳过({err_str})")
+                    break
+                else:
+                    print(f"    ⚠️ 模型 {m} 异常({err_str})，尝试下一个...")
+                    time.sleep(2)
+                    break
+    print("    ❌ 所有模型均不可用或已达限额")
+    return "AI 研判暂不可用（触发接口限流，请稍后关注）"
+
+
 def throttle_sleep(repo_events):
     if repo_events > 3:
-        print(f"    🛡️ 单仓库连续推送第 {repo_events} 条，触发防刷屏平滑冷却 (4.0秒)...")
-        time.sleep(4.0)
+        print(f"    🛡️ 单仓库连续推送第 {repo_events} 条，触发防刷屏平滑冷却 (5.0秒)...")
+        time.sleep(5.0)
     else:
-        time.sleep(2.0)
+        time.sleep(3.0)
 
 
-def send_tg(text):
-    if not TG_BOT_TOKEN or not TG_CHAT_ID:
+def send_tg(text, target=None):
+    ids = [target] if target else [x for x in [TG_CHAT_ID, TG_CHAT_ID_2] if x]
+    if not TG_BOT_TOKEN or not ids:
         return
     u = "https://" + "api.telegram.org" + f"/bot{TG_BOT_TOKEN}/sendMessage"
-    for attempt in range(3):
-        try:
-            http_json(u, {"Content-Type": "application/json"}, {
-                "chat_id": TG_CHAT_ID,
-                "parse_mode": "HTML",
-                "text": text[:4096],
-                "disable_web_page_preview": True
-            })
-            print(f"    📨 TG 纯代码推送成功 -> {TG_CHAT_ID}")
-            time.sleep(1)
-            break
-        except Exception as e:
-            print(f"    ⚠️ TG 发送失败 (第 {attempt + 1}/3 次): {e}")
-            time.sleep(3)
+    for cid in ids:
+        for attempt in range(3):
+            try:
+                http_json(u, {"Content-Type": "application/json"}, {
+                    "chat_id": cid,
+                    "parse_mode": "HTML",
+                    "text": text[:4096],
+                    "disable_web_page_preview": True
+                })
+                print(f"    📨 TG 推送成功 -> {cid}")
+                time.sleep(1)
+                break
+            except Exception as e:
+                print(f"    ⚠️ TG 发送失败 (第 {attempt + 1}/3 次) [{cid}]: {e}")
+                time.sleep(3)
+
+
+def send_tg_split(raw_t, ai_t):
+    if TG_CHAT_ID:
+        send_tg(raw_t, TG_CHAT_ID)
+    if TG_CHAT_ID_2:
+        send_tg(ai_t, TG_CHAT_ID_2)
 
 
 def read_f(p):
@@ -185,6 +299,11 @@ def write_json_set(p, s):
         json.dump(sorted(list(s))[-300:], f)
 
 
+def write_json_str_set(p, s):
+    with open(p, "w", encoding="utf-8") as f:
+        json.dump(sorted(list(s))[-500:], f)
+
+
 def main():
     start_time = time.time()
     os.makedirs(CACHE_DIR, exist_ok=True)
@@ -192,7 +311,7 @@ def main():
     sent = 0
     active_repos = []
 
-    print(f"🚀 开始纯代码巡检（无 AI 模式），共 {total_repos} 个补充仓库\n" + "=" * 50)
+    print(f"🚀 开始扩展巡检（双路推送 + AI 研判模式），共 {total_repos} 个补充仓库\n" + "=" * 50)
 
     for idx, repo in enumerate(RAW_REPOS, 1):
         if time.time() - start_time > MAX_RUN_SECONDS:
@@ -208,6 +327,9 @@ def main():
         is_first_pr_run = seen_prs is None
         if seen_prs is None:
             seen_prs = set()
+
+        sent_titles_file = os.path.join(CACHE_DIR, f"{key}_titles.json")
+        seen_titles = read_json_set(sent_titles_file) or set()
 
         merged_shas = set()
         pulls = gh_get(repo, "pulls?state=closed&sort=updated&direction=desc&per_page=15")
@@ -226,6 +348,9 @@ def main():
                 m_sha = pr.get("merge_commit_sha")
                 if m_sha:
                     merged_shas.add(m_sha)
+                head_sha = (pr.get("head") or {}).get("sha")
+                if head_sha:
+                    merged_shas.add(head_sha)
                 if is_first_pr_run:
                     seen_prs.add(pr_num)
                 elif pr_num not in seen_prs:
@@ -244,11 +369,16 @@ def main():
                 if not should_keep(repo, login, login, title):
                     print(f"    ⏭️ 过滤低价值 PR #{pr_num}: {title[:60]}")
                     continue
+                norm_t = title.strip().lower()
+                if norm_t in seen_titles:
+                    print(f"    ♻️ 跳过重复标题 PR #{pr_num}: {title[:60]}")
+                    continue
+                seen_titles.add(norm_t)
                 print(f"    ✨ 发现新合并 PR #{pr_num}: {title[:60]}")
                 bj_time = to_bj_time(pr.get("merged_at", ""))
                 body_raw = pr.get("body") or "无详细说明"
                 full_msg = f"Merge PR #{pr_num}: {title}\n\n{body_raw}"
-                safe_msg = full_msg[:2500] + ("...(内容过长已截断)" if len(full_msg) > 2500 else "")
+                safe_msg = full_msg[:2200] + ("...(内容过长已截断)" if len(full_msg) > 2200 else "")
                 raw_text = (
                     f"📡 <b>[扩展监控] 仓库:</b> {repo}\n"
                     f"👤 <b>合并作者:</b> {html.escape(login)}\n"
@@ -256,7 +386,9 @@ def main():
                     f"🔗 <b>详情:</b> <a href=\"{pr.get('html_url', '')}\">查看 PR (#{pr_num})</a>\n\n"
                     f"📝 <b>变动内容:</b>\n{html.escape(safe_msg)}"
                 )
-                send_tg(raw_text)
+                ai = ask_gemini(repo, f"Merged PR #{pr_num}", title, body_raw)
+                ai_text = f"{raw_text}\n\n🤖 <b>AI 研判:</b>\n{html.escape(ai)}"
+                send_tg_split(raw_text, ai_text)
                 sent += 1
                 repo_events += 1
                 throttle_sleep(repo_events)
@@ -290,9 +422,19 @@ def main():
                     if not should_keep(repo, author, login, title):
                         print(f"    ⏭️ 过滤低价值 Commit ({c_sha[:7]}): {title[:60]}")
                         continue
+                    norm_t = title.strip().lower()
+                    if norm_t in seen_titles:
+                        print(f"    ♻️ 跳过与已推送 PR 重复的 Commit ({c_sha[:7]}): {title[:60]}")
+                        continue
+                    seen_titles.add(norm_t)
                     print(f"    ✨ 发现直接推送 Commit ({c_sha[:7]}): {title[:60]}")
                     bj_time = to_bj_time(c["commit"]["committer"]["date"])
-                    safe_msg = msg[:2500] + ("...(内容过长已截断)" if len(msg) > 2500 else "")
+                    extra_body = msg
+                    if len(msg.strip()) <= len(title.strip()) + 20:
+                        diff_ctx = get_commit_diff_context(repo, c_sha)
+                        if diff_ctx:
+                            extra_body = f"{msg}\n\n代码改动摘要:\n{diff_ctx}"
+                    safe_msg = msg[:2200] + ("...(内容过长已截断)" if len(msg) > 2200 else "")
                     raw_text = (
                         f"📡 <b>[扩展监控] 仓库:</b> {repo}\n"
                         f"👤 <b>直接推送者:</b> {html.escape(author)}\n"
@@ -300,10 +442,14 @@ def main():
                         f"🔗 <b>详情:</b> <a href=\"{c['html_url']}\">查看 Commit ({c_sha[:7]})</a>\n\n"
                         f"📝 <b>变动内容:</b>\n{html.escape(safe_msg)}"
                     )
-                    send_tg(raw_text)
+                    ai = ask_gemini(repo, "Direct Push", title, extra_body)
+                    ai_text = f"{raw_text}\n\n🤖 <b>AI 研判:</b>\n{html.escape(ai)}"
+                    send_tg_split(raw_text, ai_text)
                     sent += 1
                     repo_events += 1
                     throttle_sleep(repo_events)
+
+        write_json_str_set(sent_titles_file, seen_titles)
 
         rels = gh_get(repo, "releases?per_page=5")
         if isinstance(rels, list):
@@ -319,7 +465,7 @@ def main():
                     rel_name = rel.get("name") or ""
                     bj_pub = to_bj_time(rel.get("published_at", ""))
                     raw_body = rel.get("body") or "无发布说明"
-                    safe_body = raw_body[:1800] + ("...(发布说明过长已截断)" if len(raw_body) > 1800 else "")
+                    safe_body = raw_body[:1400] + ("...(发布说明过长已截断)" if len(raw_body) > 1400 else "")
                     rel_type = "预发布版 (Pre-release)" if rel.get("prerelease") else "正式版 (Mainnet/Stable)"
                     raw_text = (
                         f"🚀🚨【扩展监控 / 版本发布警报】\n\n"
@@ -330,7 +476,9 @@ def main():
                         f"🔗 <b>发版详情:</b> <a href=\"{rel['html_url']}\">前往 GitHub Release</a>\n\n"
                         f"📋 <b>更新日志摘要:</b>\n{html.escape(safe_body)}"
                     )
-                    send_tg(raw_text)
+                    ai = ask_gemini(repo, f"Release {tag_name}", rel_name or tag_name, raw_body)
+                    ai_text = f"{raw_text}\n\n🤖 <b>AI 研判:</b>\n{html.escape(ai)}"
+                    send_tg_split(raw_text, ai_text)
                     sent += 1
                     repo_events += 1
                     throttle_sleep(repo_events)
@@ -349,7 +497,7 @@ def main():
         print("📌 本轮所有扩展仓库均无新增动态。")
 
     if sent == 0 and EVENT_NAME == "workflow_dispatch":
-        send_tg(f"✅ 扩展纯代码监控手动测试成功！{total_repos} 个仓库基线已就绪，当前暂无新增动态。")
+        send_tg(f"✅ 扩展监控（双路 + AI 研判）手动测试成功！{total_repos} 个仓库基线已就绪，当前暂无新增动态。")
 
 
 if __name__ == "__main__":
